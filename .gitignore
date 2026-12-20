@@ -64,4 +64,6 @@ Thumbs.db
 # Local config, assets, and agent notes
 .config/
 attached_assets/
-.agents/
+.agents/*
+!.agents/environment.json
+!.agents/install.sh
