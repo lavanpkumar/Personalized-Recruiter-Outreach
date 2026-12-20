@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  cleanCompanyForSearch,
   analyzeJobProfile,
   detectEmailPattern,
   formatCorporateEmail,
@@ -14,13 +15,17 @@ import {
 import { PipelineError } from "./pipeline-error";
 
 test("analyzeJobProfile classifies intern, ML, and engineering roles with team keywords and location", () => {
+  assert.equal(cleanCompanyForSearch("100 Salesforce, Inc."), "Salesforce");
+  assert.equal(cleanCompanyForSearch("001 - Stripe, LLC"), "Stripe");
+
   const intern = analyzeJobProfile({
     title: "Software Engineering Intern — Summer 2026",
-    company: "Stripe",
+    company: "100 Stripe, Inc.",
     companyDomain: "stripe.com",
     location: "San Francisco, CA",
     description: "Join our Payments team as a summer intern.",
   });
+  assert.equal(intern.company, "Stripe");
   assert.equal(intern.seniority, "intern");
   assert.equal(intern.functionArea, "campus_early_career");
   assert.ok(intern.targetRecruiterTitles.includes("University Recruiter"));
@@ -142,7 +147,7 @@ test("parseWebSearchHits keeps current company recruiters, excludes former emplo
     {
       url: "https://www.linkedin.com/posts/new-grad_salesforce-offer-123",
       title: "Excited to join Salesforce as a Software Engineer!",
-      content: "Thrilled to share I am joining Salesforce! Huge thank you to my recruiter Elena Gomez and hiring manager Marcus Chen for making the interview process smooth.",
+      content: "Thrilled to share I am joining Salesforce! Huge thank you to my recruiter, Elena Gomez, and hiring manager Marcus Chen for making the interview process smooth.",
       queryKind: "post",
     },
   ];

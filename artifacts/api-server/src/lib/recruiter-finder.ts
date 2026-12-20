@@ -120,12 +120,23 @@ const TEAM_KEYWORD_CANDIDATES = [
   "agentforce", "mulesoft", "tableau", "slack", "crm",
 ];
 
+export function cleanCompanyForSearch(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^\d{1,5}\s*[-–—]?\s+(?=[A-Za-z])/, "")
+    .replace(/(?:,?\s+\b(?:inc\.?|llc\.?|l\.l\.c\.?|ltd\.?|limited|corp\.?|corporation|co\.?|company|plc\.?|gmbh|s\.?a\.?|holdings|group|technologies|international|usa|us)\b\.?)+$/i, "")
+    .replace(/[,\s]+$/, "")
+    .trim() || raw.trim();
+}
+
 export function analyzeJobProfile(job: Record<string, unknown>): JobProfile {
   const title = typeof job.title === "string" ? job.title.trim() : "";
   const description = typeof job.description === "string" ? job.description : "";
   const rawCompany = typeof job.company === "string" ? job.company.trim() : "";
   const rawDomain = typeof job.companyDomain === "string" ? job.companyDomain.trim().toLowerCase() : null;
-  const company = rawCompany || (rawDomain ? rawDomain.split(".")[0]!.replace(/(^|\s)\w/g, m => m.toUpperCase()) : "");
+  const company = rawCompany
+    ? cleanCompanyForSearch(rawCompany)
+    : (rawDomain ? rawDomain.split(".")[0]!.replace(/(^|\s)\w/g, m => m.toUpperCase()) : "");
   const department = typeof job.department === "string" && job.department.trim() ? job.department.trim() : null;
   const location = typeof job.location === "string" && job.location.trim() ? job.location.trim() : null;
   const seniority = typeof job.seniority === "string" && job.seniority.trim()
@@ -136,7 +147,8 @@ export function analyzeJobProfile(job: Record<string, unknown>): JobProfile {
     : classifyFunctionArea(title, department, seniority);
 
   const specialty = SPECIALTY_MAP[functionArea] ?? SPECIALTY_MAP.general!;
-  const haystack = `${title} ${department ?? ""} ${description.slice(0, 1500)}`.toLowerCase();
+  const sourceUrl = typeof job.sourceUrl === "string" ? job.sourceUrl : null;
+  const haystack = `${title} ${department ?? ""} ${sourceUrl ?? ""} ${description.slice(0, 1500)}`.toLowerCase();
   const teamKeywords = new Set<string>();
   if (department) {
     for (const token of department.toLowerCase().split(/[^a-z0-9+]+/)) {
@@ -145,17 +157,19 @@ export function analyzeJobProfile(job: Record<string, unknown>): JobProfile {
       }
     }
   }
-  for (const kw of TEAM_KEYWORD_CANDIDATES) {
+  for (const kw of [...TEAM_KEYWORD_CANDIDATES, "futureforce"]) {
     if (new RegExp(`\\b${kw.replace(/\s+/g, "\\s+")}\\b`, "i").test(haystack)) {
       teamKeywords.add(kw);
     }
   }
 
   const locationTokens = location
-    ? location
-        .split(/[,/|-]/)
-        .map(s => s.trim().toLowerCase())
-        .filter(s => s.length >= 2 && s !== "united states" && s !== "usa")
+    ? [...new Set(
+        location
+          .split(/[,/|-]/)
+          .map(s => s.trim().toLowerCase())
+          .filter(s => s.length >= 2 && !/^(united states|united states of america|usa|remote|hybrid)$/.test(s)),
+      )]
     : [];
 
   const directContacts = Array.isArray(job.directContacts) ? (job.directContacts as DirectPageContact[]) : [];
@@ -174,7 +188,7 @@ export function analyzeJobProfile(job: Record<string, unknown>): JobProfile {
     targetRecruiterTitles: specialty.titles,
     teamKeywords: [...teamKeywords].slice(0, 6),
     locationTokens: locationTokens.slice(0, 4),
-    sourceUrl: typeof job.sourceUrl === "string" ? job.sourceUrl : null,
+    sourceUrl,
     directContacts,
     observedEmails,
   };
@@ -464,12 +478,25 @@ async function searchSerper(query: string, queryKind: "profile" | "post"): Promi
 }
 
 async function runLiveWebSearches(profile: JobProfile): Promise<WebSearchHit[]> {
-  const primarySpecialty = profile.targetRecruiterTitles[0] ?? "Technical Recruiter";
-  const locationOrTeam = profile.locationTokens[0] ?? profile.teamKeywords[0] ?? "";
-  const shortRole = profile.title.split(/[-,|—–(]/)[0]?.trim() || profile.functionArea.replace(/_/g, " ");
+  const specialties = profile.targetRecruiterTitles.slice(0, 2);
+  if (profile.teamKeywords.includes("futureforce")) specialties.push("Futureforce");
+  const specialtyClause = specialties.length > 1
+    ? `(${specialties.map(t => `"${t}"`).join(" OR ")})`
+    : `"${specialties[0] ?? "Technical Recruiter"}"`;
 
-  const profileQuery = `site:linkedin.com/in "${profile.company}" "${primarySpecialty}" ${locationOrTeam ? `"${locationOrTeam}"` : ""}`.trim();
-  const postQuery = `site:linkedin.com/posts "${profile.company}" ("recruiter" OR "hiring" OR "thank you") "${shortRole}"`.trim();
+  const locationOrTeam = profile.locationTokens[0] ?? profile.teamKeywords.find(k => k !== "futureforce") ?? "";
+  const rawShortRole = profile.title.split(/[-,|—–(]/)[0]?.trim() || profile.functionArea.replace(/_/g, " ");
+  const cleanRole = rawShortRole
+    .replace(/\b(spring|summer|fall|autumn|winter|co-?op|20\d{2})\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim() || (profile.functionArea === "campus_early_career" ? "Intern" : profile.functionArea.replace(/_/g, " "));
+
+  const roleClause = profile.teamKeywords.includes("futureforce")
+    ? `("Futureforce" OR "${cleanRole}")`
+    : `"${cleanRole}"`;
+
+  const profileQuery = `site:linkedin.com/in "${profile.company}" ${specialtyClause} ${locationOrTeam ? `"${locationOrTeam}"` : ""}`.trim();
+  const postQuery = `site:linkedin.com/posts "${profile.company}" ("recruiter" OR "thank you" OR "hiring") ${roleClause}`.trim();
 
   const tasks: Promise<WebSearchHit[]>[] = [
     searchTavily(profileQuery, "profile"),
@@ -482,18 +509,28 @@ async function runLiveWebSearches(profile: JobProfile): Promise<WebSearchHit[]> 
   const settled = await Promise.all(tasks);
   const seenUrls = new Set<string>();
   const hits: WebSearchHit[] = [];
-  for (const batch of settled) {
+  const pushBatch = (batch: WebSearchHit[]) => {
     for (const hit of batch) {
       const key = hit.url.toLowerCase();
       if (seenUrls.has(key)) continue;
       seenUrls.add(key);
       hits.push(hit);
     }
+  };
+  for (const batch of settled) pushBatch(batch);
+
+  // If the city/team-scoped profile query returned no LinkedIn profiles, broaden to company + specialty
+  if (locationOrTeam && !hits.some(h => /linkedin\.com\/in\//i.test(h.url))) {
+    const broadProfileQuery = `site:linkedin.com/in "${profile.company}" ${specialtyClause}`;
+    pushBatch(await searchTavily(broadProfileQuery, "profile"));
   }
+
   return hits;
 }
 
 // ── Deterministic Parser for Tavily / Serper LinkedIn Results ──
+
+const NON_NAME_WORDS = /^(and|the|for|with|from|team|who|that|this|was|were|are|our|their|my|your|at|in|on|of|to|as|by|is|be|has|have|had|will|would|could|should|really|very|super|huge|big|special|entire|global|university|campus|recruiting|talent|hiring|salesforce|futureforce)$/i;
 
 export function parseWebSearchHits(hits: WebSearchHit[], profile: JobProfile): RawCandidate[] {
   const companyLower = profile.company.toLowerCase();
@@ -514,7 +551,8 @@ export function parseWebSearchHits(hits: WebSearchHit[], profile: JobProfile): R
       const locationMatch = hit.content.match(/^Location:\s*([^\n]+)/im);
       const experiencePresent = hit.content.match(/^-\s+([^\n]*(?:to\s+present|[-–—]\s*present)[^\n]*)/im);
 
-      const headline = headlineMatch?.[1]?.trim() || hit.title.replace(/\s*\|\s*LinkedIn.*$/i, "").split(/\s+[-–—]\s+/).slice(1).join(" · ").trim();
+      const titleRole = hit.title.replace(/\s*\|\s*LinkedIn.*$/i, "").split(/\s+[-–—]\s+/).slice(1).join(" · ").trim();
+      const headline = headlineMatch?.[1]?.trim() || (/^https?:\/\//i.test(hit.title) ? "" : titleRole);
       const currentContext = `${headline} ${currentRoleMatch?.[1] ?? ""} ${experiencePresent?.[1] ?? ""}`.toLowerCase();
 
       // Exclude former employees whose current headline/role is at a different company!
@@ -525,7 +563,7 @@ export function parseWebSearchHits(hits: WebSearchHit[], profile: JobProfile): R
       const isActivelyHiring = /\b(#hiring|we're hiring|i'm hiring|hiring for|hiring software|hiring engineers|open roles)\b/i.test(hit.content);
       const isHiringMgr = /\b(engineering manager|hiring manager|director of|head of)\b/i.test(headline);
       const cleanLocation = locationMatch?.[1]?.trim().slice(0, 80) ?? null;
-      const cleanPosition = (headline || currentRoleMatch?.[1] || "Recruiter").slice(0, 140);
+      const cleanPosition = (headline || currentRoleMatch?.[1] || `${profile.targetRecruiterTitles[0] ?? "Recruiter"} at ${profile.company}`).slice(0, 140);
       const cleanEvidence = [cleanPosition, cleanLocation].filter(Boolean).join(" · ").slice(0, 220);
 
       candidates.push({
@@ -547,12 +585,13 @@ export function parseWebSearchHits(hits: WebSearchHit[], profile: JobProfile): R
       if (!combined.toLowerCase().includes(companyLower)) continue;
 
       // Check for new-hire announcement posts thanking a named recruiter or manager
-      const thankMatches = [...hit.content.matchAll(/\b(?:my\s+)?(recruiter|hiring manager|manager)\s+([A-Z][a-zA-Z'-]+\s+[A-Z][a-zA-Z'-]{2,})\b/gi)];
+      const thankMatches = [...hit.content.matchAll(/\b(?:my\s+)?(recruiter|hiring manager|manager)[:,]?\s+([A-Z][a-zA-Z'-]+\s+[A-Z][a-zA-Z'-]{2,})\b/g)];
       if (thankMatches.length > 0) {
         for (const m of thankMatches) {
           const role = m[1]!.toLowerCase().includes("manager") ? `Hiring Manager (${profile.company})` : `Recruiter (${profile.company})`;
           const name = m[2]!.trim();
-          if (!isValidRealName(name)) continue;
+          const nameParts = name.split(/\s+/);
+          if (!isValidRealName(name) || nameParts.some(p => NON_NAME_WORDS.test(p))) continue;
           candidates.push({
             name,
             position: role,
@@ -776,8 +815,21 @@ export async function findRecruiters(job: Record<string, unknown>, options: Find
   }
 
   // 3. Resolve corporate emails (published first; otherwise MX-checked corporate email pattern)
-  const effectiveDomain = detectedDomain;
-  const mxOk = effectiveDomain ? await verifyDomainMx(effectiveDomain) : false;
+  let effectiveDomain = detectedDomain;
+  let mxOk = effectiveDomain ? await verifyDomainMx(effectiveDomain) : false;
+
+  // For ATS job boards (e.g. Workday, Greenhouse, Lever) that omit companyDomain, try MX-verified <brand>.com
+  if (!effectiveDomain && rawCandidates.length > 0 && profile.company) {
+    const slug = normalizeAsciiToken(profile.company);
+    if (slug.length >= 3 && slug.length <= 24 && !/\s/.test(profile.company.trim())) {
+      const candidateDomain = `${slug}.com`;
+      if (await verifyDomainMx(candidateDomain)) {
+        effectiveDomain = candidateDomain;
+        mxOk = true;
+      }
+    }
+  }
+
   const pattern = effectiveDomain ? detectEmailPattern(allObservedEmails, effectiveDomain, emailPatternHint) : "first.last";
 
   const enrichedProfile: JobProfile = { ...profile, companyDomain: effectiveDomain };
