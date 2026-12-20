@@ -78,6 +78,51 @@ test("Gemini generateEmail uses safe header auth, structured JSON, and safe erro
       generateEmail("Synthetic resume with more than forty characters.", {}, { email: "a@b.com" }, "bad-key"),
       (e: unknown) => e instanceof PipelineError && e.code === "LLM_AUTH_ERROR" && !e.message.includes("secret"),
     );
+
+    // Stale retired GEMINI_MODEL (HTTP 404) automatically falls back to gemini-helium and ignores thought parts
+    const prevModel = process.env.GEMINI_MODEL;
+    process.env.GEMINI_MODEL = "gemini-2.5-flash";
+    const tried: string[] = [];
+    try {
+      globalThis.fetch = async (input) => {
+        const m = String(input).match(/\/models\/([^:]+):generateContent/);
+        const modelName = m?.[1] ? decodeURIComponent(m[1]) : "";
+        tried.push(modelName);
+        if (modelName === "gemini-2.5-flash") {
+          return new Response('{"error":{"code":404,"message":"model no longer available"}}', { status: 404 });
+        }
+        return new Response(JSON.stringify({
+          candidates: [{
+            finishReason: "STOP",
+            content: {
+              parts: [
+                { thought: true, text: "Internal reasoning about the candidate." },
+                {
+                  text: JSON.stringify({
+                    summary: "AI Builder internship",
+                    matchSummary: "Strong AI & TypeScript background",
+                    subject: "Summer Intern — AI Builder",
+                    body: "Hi Christina,\n\nI would love to connect about the AI Builder internship.",
+                  }),
+                },
+              ],
+            },
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      };
+      const recovered = await generateEmail(
+        "Synthetic resume with more than forty characters of AI experience.",
+        { title: "Summer Intern - AI Builder", company: "Salesforce" },
+        { name: "Christina", email: "christina@salesforce.com" },
+        "test-gemini-key",
+      );
+      assert.deepEqual(tried, ["gemini-2.5-flash", "gemini-helium"]);
+      assert.equal(recovered.model, "gemini-helium");
+      assert.equal(recovered.subject, "Summer Intern — AI Builder");
+    } finally {
+      if (prevModel === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = prevModel;
+    }
   } finally {
     globalThis.fetch = original;
   }
