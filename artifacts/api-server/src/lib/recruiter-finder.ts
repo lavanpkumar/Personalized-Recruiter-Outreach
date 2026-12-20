@@ -413,7 +413,20 @@ export function extractJsonFromText(text: string): Record<string, unknown> | nul
 
 // ── Free Web Search Providers (Tavily Keyless / Keyed + Optional Serper) ──
 
-async function searchTavily(query: string, queryKind: "profile" | "post"): Promise<WebSearchHit[]> {
+type SearchBatchResult = {
+  hits: WebSearchHit[];
+  rateLimited: boolean;
+  errorStatus: number | null;
+};
+
+const SEARCH_CACHE_TTL_MS = 30 * 60 * 1000;
+const webSearchCache = new Map<string, { hits: WebSearchHit[]; expiresAt: number }>();
+
+export function clearRecruiterSearchCache(): void {
+  webSearchCache.clear();
+}
+
+async function searchTavily(query: string, queryKind: "profile" | "post"): Promise<SearchBatchResult> {
   const apiKey = process.env.TAVILY_API_KEY?.trim();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -431,11 +444,15 @@ async function searchTavily(query: string, queryKind: "profile" | "post"): Promi
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
-      logger.warn({ status: response.status, queryKind }, "Tavily search returned non-OK status");
-      return [];
+      logger.warn({ status: response.status, queryKind, keyless: !apiKey }, "Tavily search returned non-OK status");
+      return {
+        hits: [],
+        rateLimited: response.status === 429 || response.status === 432,
+        errorStatus: response.status,
+      };
     }
     const payload = await response.json() as { results?: Array<{ url?: string; title?: string; content?: string }> };
-    return (payload.results ?? [])
+    const hits = (payload.results ?? [])
       .filter(r => typeof r.url === "string" && typeof r.content === "string")
       .map(r => ({
         url: r.url!,
@@ -443,15 +460,16 @@ async function searchTavily(query: string, queryKind: "profile" | "post"): Promi
         content: String(r.content ?? "").slice(0, 1500),
         queryKind,
       }));
+    return { hits, rateLimited: false, errorStatus: null };
   } catch (error) {
     logger.warn({ err: error instanceof Error ? error.message : "unknown", queryKind }, "Tavily search request failed");
-    return [];
+    return { hits: [], rateLimited: false, errorStatus: null };
   }
 }
 
-async function searchSerper(query: string, queryKind: "profile" | "post"): Promise<WebSearchHit[]> {
+async function searchSerper(query: string, queryKind: "profile" | "post"): Promise<SearchBatchResult> {
   const apiKey = process.env.SERPER_API_KEY?.trim();
-  if (!apiKey) return [];
+  if (!apiKey) return { hits: [], rateLimited: false, errorStatus: null };
   try {
     const response = await fetch("https://google.serper.dev/search", {
       method: "POST",
@@ -462,9 +480,11 @@ async function searchSerper(query: string, queryKind: "profile" | "post"): Promi
       body: JSON.stringify({ q: query, num: 6 }),
       signal: AbortSignal.timeout(12_000),
     });
-    if (!response.ok) return [];
+    if (!response.ok) {
+      return { hits: [], rateLimited: response.status === 429, errorStatus: response.status };
+    }
     const payload = await response.json() as { organic?: Array<{ link?: string; title?: string; snippet?: string }> };
-    return (payload.organic ?? [])
+    const hits = (payload.organic ?? [])
       .filter(r => typeof r.link === "string")
       .map(r => ({
         url: r.link!,
@@ -472,12 +492,13 @@ async function searchSerper(query: string, queryKind: "profile" | "post"): Promi
         content: String(r.snippet ?? "").slice(0, 1000),
         queryKind,
       }));
+    return { hits, rateLimited: false, errorStatus: null };
   } catch {
-    return [];
+    return { hits: [], rateLimited: false, errorStatus: null };
   }
 }
 
-async function runLiveWebSearches(profile: JobProfile): Promise<WebSearchHit[]> {
+async function runLiveWebSearches(profile: JobProfile): Promise<SearchBatchResult> {
   const specialties = profile.targetRecruiterTitles.slice(0, 2);
   if (profile.teamKeywords.includes("futureforce")) specialties.push("Futureforce");
   const specialtyClause = specialties.length > 1
@@ -491,6 +512,12 @@ async function runLiveWebSearches(profile: JobProfile): Promise<WebSearchHit[]> 
     .replace(/\s+/g, " ")
     .trim() || (profile.functionArea === "campus_early_career" ? "Intern" : profile.functionArea.replace(/_/g, " "));
 
+  const cacheKey = [profile.company.toLowerCase(), profile.functionArea, locationOrTeam.toLowerCase(), cleanRole.toLowerCase()].join("|");
+  const cached = webSearchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { hits: cached.hits, rateLimited: false, errorStatus: null };
+  }
+
   const roleClause = profile.teamKeywords.includes("futureforce")
     ? `("Futureforce" OR "${cleanRole}")`
     : `"${cleanRole}"`;
@@ -498,7 +525,7 @@ async function runLiveWebSearches(profile: JobProfile): Promise<WebSearchHit[]> 
   const profileQuery = `site:linkedin.com/in "${profile.company}" ${specialtyClause} ${locationOrTeam ? `"${locationOrTeam}"` : ""}`.trim();
   const postQuery = `site:linkedin.com/posts "${profile.company}" ("recruiter" OR "thank you" OR "hiring") ${roleClause}`.trim();
 
-  const tasks: Promise<WebSearchHit[]>[] = [
+  const tasks: Promise<SearchBatchResult>[] = [
     searchTavily(profileQuery, "profile"),
     searchTavily(postQuery, "post"),
   ];
@@ -509,23 +536,32 @@ async function runLiveWebSearches(profile: JobProfile): Promise<WebSearchHit[]> 
   const settled = await Promise.all(tasks);
   const seenUrls = new Set<string>();
   const hits: WebSearchHit[] = [];
-  const pushBatch = (batch: WebSearchHit[]) => {
-    for (const hit of batch) {
+  let rateLimited = false;
+  let errorStatus: number | null = null;
+  const absorb = (batch: SearchBatchResult) => {
+    if (batch.rateLimited) rateLimited = true;
+    if (batch.errorStatus) errorStatus = batch.errorStatus;
+    for (const hit of batch.hits) {
       const key = hit.url.toLowerCase();
       if (seenUrls.has(key)) continue;
       seenUrls.add(key);
       hits.push(hit);
     }
   };
-  for (const batch of settled) pushBatch(batch);
+  for (const batch of settled) absorb(batch);
 
-  // If the city/team-scoped profile query returned no LinkedIn profiles, broaden to company + specialty
-  if (locationOrTeam && !hits.some(h => /linkedin\.com\/in\//i.test(h.url))) {
+  // If the city/team-scoped profile query returned no LinkedIn profiles (and we're not rate-limited), broaden to company + specialty
+  if (locationOrTeam && !rateLimited && !hits.some(h => /linkedin\.com\/in\//i.test(h.url))) {
     const broadProfileQuery = `site:linkedin.com/in "${profile.company}" ${specialtyClause}`;
-    pushBatch(await searchTavily(broadProfileQuery, "profile"));
+    absorb(await searchTavily(broadProfileQuery, "profile"));
   }
 
-  return hits;
+  if (hits.length > 0) {
+    if (webSearchCache.size >= 100) webSearchCache.clear();
+    webSearchCache.set(cacheKey, { hits, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
+  }
+
+  return { hits, rateLimited, errorStatus };
 }
 
 // ── Deterministic Parser for Tavily / Serper LinkedIn Results ──
@@ -793,8 +829,13 @@ export async function findRecruiters(job: Record<string, unknown>, options: Find
   // 2. Live Free Web Search (Tavily keyless or TAVILY_API_KEY + optional SERPER_API_KEY)
   let detectedDomain = profile.companyDomain;
   let emailPatternHint: string | null = null;
+  let searchRateLimited = false;
+  let searchErrorStatus: number | null = null;
   if (!options.skipPublicFallback) {
-    const hits = await runLiveWebSearches(profile);
+    const searchResult = await runLiveWebSearches(profile);
+    const hits = searchResult.hits;
+    searchRateLimited = searchResult.rateLimited;
+    searchErrorStatus = searchResult.errorStatus;
     const geminiKey = (options.geminiApiKey ?? "").trim();
 
     if (hits.length > 0) {
@@ -878,10 +919,25 @@ export async function findRecruiters(job: Record<string, unknown>, options: Find
     .slice(0, 8);
 
   if (!ranked.length) {
+    if (searchRateLimited) {
+      const keyless = !process.env.TAVILY_API_KEY?.trim();
+      throw new PipelineError(
+        "SEARCH_RATE_LIMIT",
+        keyless
+          ? "Free keyless web search hit its temporary per-IP limit (HTTP 429). Get a free TAVILY_API_KEY (1,000 free searches/month, no credit card) at app.tavily.com, add TAVILY_API_KEY=... to .env, restart pnpm dev, and retry."
+          : "Web search API rate limit reached (HTTP 429). Wait a moment and retry, or add a free backup SERPER_API_KEY in .env.",
+      );
+    }
+    if (searchErrorStatus) {
+      throw new PipelineError(
+        "SEARCH_UNAVAILABLE",
+        `Recruiter web search failed with HTTP ${searchErrorStatus}. Check TAVILY_API_KEY / SERPER_API_KEY in .env (or wait a moment if keyless) and retry.`,
+      );
+    }
     throw new PipelineError(
       "NO_RECRUITER",
       effectiveDomain
-        ? `No role-specific recruiter contacts were found for ${profile.company} (${effectiveDomain}). If keyless web search hit its rate limit, add a free TAVILY_API_KEY (1,000 free/mo at tavily.com) or SERPER_API_KEY in .env and retry.`
+        ? `No role-specific recruiter contacts were found for ${profile.company} (${effectiveDomain}).`
         : `Could not find a verified company domain or role-specific recruiter for ${profile.company}. Add the hiring company's website (e.g. company.com) in Company details and retry.`,
     );
   }
