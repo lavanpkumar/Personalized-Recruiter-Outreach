@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Recruiting Outreach"
+description = "A transparent five-step recruiting outreach workbench with private persisted runs, live execution events, public job extraction, Hunter contact lookup, Claude summaries and outreach generation, and review-before-save Gmail drafts. Demo runs stay simulated. No emails are sent."
+version = "1.0.0"
+id = "artifacts/outreach-web"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 25585
+
+[services.development]
+run = "pnpm --filter @workspace/outreach-web run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/outreach-web", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/outreach-web/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "25585"
+BASE_PATH = "/"

@@ -1,0 +1,328 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: API specification
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+paths:
+  /connections:
+    get:
+      operationId: getConnections
+      responses:
+        "200":
+          description: Current user's connection status; never returns credentials
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Providers" }
+  /connections/{provider}:
+    parameters:
+      - { name: provider, in: path, required: true, schema: { type: string, enum: [hunter, anthropic, gmail] } }
+    put:
+      operationId: saveConnection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceKeyInput" }
+      responses:
+        "204": { description: Personal API key stored encrypted }
+    delete:
+      operationId: disconnectService
+      responses:
+        "204": { description: Personal connection removed }
+  /connections/gmail/start:
+    post:
+      operationId: startGmailConnection
+      responses:
+        "200":
+          description: Google authorization URL for the signed-in user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthorizationLink" }
+  /connections/gmail/callback:
+    get:
+      operationId: finishGmailConnection
+      responses:
+        "303": { description: Returns to connection settings after Google authorization }
+  /session:
+    get:
+      operationId: getSession
+      description: Creates or resumes an anonymous private browser session using a signed HttpOnly cookie. Run routes require this cookie; mutations also require the returned X-CSRF-Token header. No user account is created.
+      responses:
+        "200":
+          description: Session request token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserSession" }
+  /runs:
+    delete:
+      operationId: deleteRuns
+      description: Permanently deletes every run owned by the signed browser session, including resume inputs and generated outputs, not just the recent history window. Requires X-CSRF-Token. Rejects the entire request if any owned run is waiting or running. Minimal content-free daily usage records are retained for safety limits.
+      parameters:
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string } }
+      responses:
+        "204": { description: All browser-owned history deleted }
+        "401": { description: Private session required }
+        "403": { description: Invalid request token or origin }
+        "409": { description: An owned run is still active; nothing deleted }
+    get:
+      operationId: listRuns
+      responses:
+        "200":
+          description: Recent runs
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Run" } }
+    post:
+      operationId: createRun
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunInput" }
+      responses:
+        "201":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+  /runs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      operationId: deleteRun
+      description: Permanently deletes an owned terminal run, resume inputs and generated outputs. Requires the signed session and X-CSRF-Token. Retry attempts are independent saved copies and are not deleted with their parent.
+      parameters:
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Run deleted }
+        "400": { description: Invalid run ID }
+        "401": { description: Private session required }
+        "403": { description: Invalid request token or origin }
+        "404": { description: Run not found in this session }
+        "409": { description: Run is waiting or running }
+    get:
+      operationId: getRun
+      responses:
+        "200":
+          description: Persisted run with steps and events
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+  /runs/{id}/retry:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: retryRun
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompanyHints" }
+      responses:
+        "201":
+          description: New attempt preserving inputs with optional company corrections, demo failure cleared
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+  /runs/{id}/recruiter:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: selectRunRecruiter
+      description: Requires the owning session and X-CSRF-Token. Selects only a persisted returned contact, atomically claims generation, and resumes at Claude. Never sends mail.
+      parameters:
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecruiterSelection" }
+      responses:
+        "202":
+          description: Recruiter selected and generation started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "400": { description: Invalid contact selection }
+        "401": { description: Session or live identity required }
+        "403": { description: Invalid request token or origin }
+        "404": { description: Run not found in this session }
+        "409": { description: Run no longer awaiting selection }
+        "429": { description: Execution capacity reached }
+  /runs/{id}/draft:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: confirmRunDraft
+      description: Validates and persists the exact reviewed recipient, subject and body before resuming step 5. Creates a draft only, never sends.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DraftApproval" }
+      responses:
+        "202":
+          description: Draft creation started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+  /runs/{id}/events:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: after, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+    get:
+      operationId: streamRunEvents
+      description: SSE pipeline events, ordered by event ID. Replays after optional integer after query cursor or Last-Event-ID header. Terminal streams close.
+      responses:
+        "200":
+          description: SSE; event name pipeline, id eventId, JSON data RunEvent
+          content:
+            text/event-stream:
+              schema: { type: string }
+  /providers:
+    get:
+      operationId: getProviders
+      responses:
+        "200":
+          description: Provider configuration (no credentials)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Providers"
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+components:
+  schemas:
+    RecruiterSelection:
+      type: object
+      required: [contactId]
+      properties:
+        contactId: { type: string, minLength: 1, maxLength: 100 }
+    RecruiterContact:
+      type: object
+      required: [id, name, email, position, confidence, verificationStatus, domain, organization, provider, simulated]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        position: { type: string }
+        confidence: { type: [number, "null"], minimum: 0, maximum: 100 }
+        verificationStatus: { type: string }
+        domain: { type: [string, "null"] }
+        organization: { type: [string, "null"] }
+        provider: { type: string }
+        simulated: { type: boolean }
+    ServiceKeyInput:
+      type: object
+      required: [apiKey]
+      properties:
+        apiKey: { type: string, minLength: 10, maxLength: 1024 }
+    AuthorizationLink:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string }
+    DraftApproval:
+      type: object
+      required: [confirmed, to, subject, body]
+      properties:
+        confirmed: { type: boolean, enum: [true] }
+        to: { type: string, format: email, maxLength: 254 }
+        subject: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\r\n\x00-\x1f\x7f]+$' }
+        body: { type: string, minLength: 1, maxLength: 12000, pattern: '\S' }
+    BrowserSession:
+      type: object
+      required: [csrfToken]
+      properties:
+        csrfToken: { type: string }
+    CompanyHints:
+      type: object
+      properties:
+        companyName: { type: string, minLength: 1, maxLength: 200 }
+        companyDomain: { type: string, minLength: 1, maxLength: 2048 }
+    RunInput:
+      type: object
+      required: [jobUrl, resumeText, mode]
+      properties:
+        jobUrl: { type: string, minLength: 10, maxLength: 2048 }
+        resumeText: { type: string, minLength: 40, maxLength: 50000 }
+        mode: { type: string, enum: [demo, live] }
+        demoFailureStep: { type: integer, minimum: 1, maximum: 5 }
+        companyName: { type: string, minLength: 1, maxLength: 200 }
+        companyDomain: { type: string, minLength: 1, maxLength: 2048 }
+    Providers:
+      type: object
+      required: [hunter, llm, gmail]
+      properties:
+        hunter: { type: boolean }
+        llm: { type: boolean }
+        gmail: { type: boolean }
+        signedIn: { type: boolean }
+        isOwner: { type: boolean }
+        canLive: { type: boolean }
+        gmailOAuthReady: { type: boolean }
+        gmailEmail: { type: [string, "null"] }
+    Run:
+      type: object
+      required: [id, jobUrl, mode, status, createdAt, updatedAt, steps, events]
+      properties:
+        id: { type: string }
+        jobUrl: { type: string }
+        mode: { type: string, enum: [demo, live] }
+        status: { type: string, enum: [waiting, running, completed, failed] }
+        createdAt: { type: string }
+        updatedAt: { type: string }
+        retryOf: { type: [string, "null"] }
+        recruiterContacts: { type: array, items: { $ref: "#/components/schemas/RecruiterContact" } }
+        selectedRecruiter: { $ref: "#/components/schemas/RecruiterContact" }
+        steps: { type: array, items: { $ref: "#/components/schemas/RunStep" } }
+        events: { type: array, items: { $ref: "#/components/schemas/RunEvent" } }
+    RunStep:
+      type: object
+      required: [step, name, status]
+      properties:
+        step: { type: integer }
+        name: { type: string }
+        status: { type: string, enum: [waiting, running, completed, failed, skipped] }
+        startedAt: { type: [string, "null"] }
+        durationMs: { type: [integer, "null"] }
+        error: { type: [string, "null"] }
+        output: { type: object, additionalProperties: true }
+    RunEvent:
+      type: object
+      required: [runId, eventId, step, type, timestamp, message]
+      properties:
+        runId: { type: string }
+        eventId: { type: integer }
+        step: { type: integer, description: "0 means run lifecycle" }
+        type: { type: string, enum: [run_created, run_started, recruiter_selection_required, recruiter_selected, draft_confirmation_required, step_started, step_completed, step_failed, step_skipped, run_completed, run_failed] }
+        timestamp: { type: string }
+        durationMs: { type: integer }
+        message: { type: string }
+        errorCode: { type: string }
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+
