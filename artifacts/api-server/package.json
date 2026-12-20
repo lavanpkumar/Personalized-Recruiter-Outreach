@@ -9,7 +9,7 @@
     "test:draft-approval": "tsx --test src/lib/draft-approval.test.ts",
     "test:recruiter-selection": "tsx --test src/lib/recruiter-selection.test.ts",
     "test:recruiter-selection:http": "node tests/recruiter-selection.mjs",
-    "dev": "NODE_ENV=development tsx watch src/index.ts",
+    "dev": "tsx watch src/index.ts",
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
