@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 const require = createRequire(new URL("../../../lib/db/package.json", import.meta.url));
 const { Pool } = require("pg");
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const base = "http://localhost:80/api";
+const base = process.env.TEST_BASE_URL || "http://127.0.0.1:3001/api";
 const ids = [];
 let ownerId;
 async function session() {

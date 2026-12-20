@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
-  version: 0.1.0
+  version: 0.2.0
   description: API specification
 servers:
   - url: /api
@@ -22,7 +22,7 @@ paths:
               schema: { $ref: "#/components/schemas/Providers" }
   /connections/{provider}:
     parameters:
-      - { name: provider, in: path, required: true, schema: { type: string, enum: [hunter, anthropic, gmail] } }
+      - { name: provider, in: path, required: true, schema: { type: string, enum: [gemini, gmail] } }
     put:
       operationId: saveConnection
       requestBody:
@@ -136,7 +136,7 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     post:
       operationId: selectRunRecruiter
-      description: Requires the owning session and X-CSRF-Token. Selects only a persisted returned contact, atomically claims generation, and resumes at Claude. Never sends mail.
+      description: Requires the owning session and X-CSRF-Token. Selects only a persisted returned contact, atomically claims generation, and resumes at Google Gemini. Never sends mail.
       parameters:
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string } }
       requestBody:
@@ -161,7 +161,7 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     post:
       operationId: confirmRunDraft
-      description: Validates and persists the exact reviewed recipient, subject and body before resuming step 5. Creates a draft only, never sends.
+      description: Validates and persists the exact reviewed recipient, subject and body before resuming step 5. Creates a draft or ready-to-copy compose link only, never sends.
       requestBody:
         required: true
         content:
@@ -230,6 +230,12 @@ components:
         organization: { type: [string, "null"] }
         provider: { type: string }
         simulated: { type: boolean }
+        relevanceScore: { type: [number, "null"], minimum: 0, maximum: 100 }
+        matchReason: { type: [string, "null"] }
+        signalType: { type: [string, "null"] }
+        sourceUrl: { type: [string, "null"] }
+        linkedinUrl: { type: [string, "null"] }
+        emailSource: { type: [string, "null"] }
     ServiceKeyInput:
       type: object
       required: [apiKey]
@@ -270,14 +276,15 @@ components:
         companyDomain: { type: string, minLength: 1, maxLength: 2048 }
     Providers:
       type: object
-      required: [hunter, llm, gmail]
+      required: [recruiterSearch, llm, gmail]
       properties:
-        hunter: { type: boolean }
+        recruiterSearch: { type: boolean }
         llm: { type: boolean }
         gmail: { type: boolean }
         signedIn: { type: boolean }
         isOwner: { type: boolean }
         canLive: { type: boolean }
+        authEnabled: { type: boolean }
         gmailOAuthReady: { type: boolean }
         gmailEmail: { type: [string, "null"] }
     Run:
@@ -325,4 +332,3 @@ components:
           type: string
       required:
         - status
-

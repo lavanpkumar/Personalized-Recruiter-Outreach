@@ -13,7 +13,7 @@ unchanged. Live interactions use explicitly mocked provider capabilities, not ac
 ## Run
 
 1. Install workspace dependencies with `pnpm install`.
-2. Start the existing managed `artifacts/outreach-web: web` workflow.
+2. Start the frontend dev server with `pnpm --filter @workspace/outreach-web run dev` (or `pnpm dev`).
 3. Run from the workspace root:
 
    ```sh
@@ -21,14 +21,9 @@ unchanged. Live interactions use explicitly mocked provider capabilities, not ac
    pnpm --filter @workspace/outreach-web test:browser:types
    ```
 
-The default URL is the shared preview proxy, `http://localhost:80`. Override with
-`PLAYWRIGHT_BASE_URL` for another running preview (at the root path). The tests
-do not start a duplicate Vite server.
+The default URL is `http://127.0.0.1:5173`. Override with `PLAYWRIGHT_BASE_URL` for another running preview (at the root path).
 
-Replit's Chromium is detected automatically. Elsewhere, install Playwright's
-Chromium with `pnpm --filter @workspace/outreach-web exec playwright install chromium`
-and its OS dependencies as appropriate, or set
-`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an installed Chromium executable.
+Install Playwright's Chromium with `pnpm --filter @workspace/outreach-web exec playwright install chromium` (and its OS dependencies as appropriate), or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an installed Chromium executable.
 
 Reports, failure screenshots, and retained failure traces go under the ignored
 `generated-artifacts/outreach-browser/` directory at the workspace root.

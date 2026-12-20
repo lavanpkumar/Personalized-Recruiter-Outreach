@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Uses synthetic demo data only; never calls Hunter, Claude, or Gmail.
-const base = process.env.TEST_BASE_URL || "http://localhost:80/api";
+const base = process.env.TEST_BASE_URL || "http://127.0.0.1:3001/api";
 async function session() {
   const res = await fetch(`${base}/session`);
   assert.equal(res.status, 200);

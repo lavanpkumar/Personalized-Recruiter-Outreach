@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Api
  * API specification
- * OpenAPI spec version: 0.1.0
+ * OpenAPI spec version: 0.2.0
  */
 
 export interface RecruiterContact {
@@ -24,4 +24,20 @@ export interface RecruiterContact {
   organization: string | null;
   provider: string;
   simulated: boolean;
+  /**
+     * @minimum 0
+     * @maximum 100
+     * @nullable
+     */
+  relevanceScore?: number | null;
+  /** @nullable */
+  matchReason?: string | null;
+  /** @nullable */
+  signalType?: string | null;
+  /** @nullable */
+  sourceUrl?: string | null;
+  /** @nullable */
+  linkedinUrl?: string | null;
+  /** @nullable */
+  emailSource?: string | null;
 }

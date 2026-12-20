@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRetryRun, useConfirmRunDraft, useSelectRunRecruiter, getListRunsQueryKey, getGetRunQueryKey } from '@workspace/api-client-react';
 import type { DraftApproval, Run, RunStep } from '@workspace/api-client-react';
-import { Check, X, Minus, RotateCcw, ExternalLink, Mail, ChevronRight } from 'lucide-react';
+import { Check, Copy, X, Minus, RotateCcw, ExternalLink, Mail, ChevronRight } from 'lucide-react';
 import { errMsg, fmtMs, fmtTime, statusTone } from '@/lib/run-utils';
 import type { StreamState } from '@/hooks/use-run-stream';
 import { CompanyFields } from './company-fields';
@@ -107,11 +107,14 @@ export function RunDetail({ run, stream, onSelect }: { run: Run; stream: StreamS
   const [retryErr, setRetryErr] = useState<string | null>(null);
   const [retryCompanyName, setRetryCompanyName] = useState('');
   const [retryCompanyDomain, setRetryCompanyDomain] = useState('');
+  const [copied, setCopied] = useState(false);
   const awaitingApproval = run.mode === 'live' && run.status === 'waiting' && run.steps[4]?.output?.approvalRequired === true;
   const awaitingRecruiter = run.status === 'waiting' && run.steps[2]?.status === 'completed' &&
     run.steps[3]?.status === 'waiting' && Boolean(run.recruiterContacts?.length) && !run.selectedRecruiter;
   const draftAttempted = run.mode === 'live' && Boolean(run.steps[4]?.startedAt);
   const savedDraft = run.steps[4]?.output?.draftCreated === true;
+  const composeUrl = typeof run.steps[4]?.output?.gmailComposeUrl === 'string' ? run.steps[4].output.gmailComposeUrl : null;
+  const readyToCopy = run.steps[4]?.output?.readyToCopy === true;
   const firstInteresting = run.steps.find((s) => s.status === 'failed') ?? run.steps.find((s) => s.status === 'running') ?? run.steps[run.steps.length - 1];
   const [picked, setPicked] = useState<number | null>(null);
   const [openEvent, setOpenEvent] = useState<number | null>(null);
@@ -157,13 +160,24 @@ export function RunDetail({ run, stream, onSelect }: { run: Run; stream: StreamS
     }
   }
 
+  async function copyFinalEmail() {
+    const out = run.steps[4]?.output;
+    if (!out) return;
+    const text = `To: ${String(out.to ?? '')}\nSubject: ${String(out.subject ?? '')}\n\n${String(out.body ?? '')}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch { /* Clipboard permission denied */ }
+  }
+
   return (
     <div className="rise space-y-6" key={run.id}>
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em]">
             <span className={`rounded border px-1.5 py-0.5 ${statusTone[run.status]}`} data-testid="status-run">{run.status}</span>
-            <span className={`rounded border px-1.5 py-0.5 ${run.mode === 'demo' ? 'border-accent/40 text-accent' : 'border-primary/40 text-primary'}`}>{run.mode === 'demo' ? 'Demo · all simulated' : 'Live · Hunter + Claude + Gmail'}</span>
+            <span className={`rounded border px-1.5 py-0.5 ${run.mode === 'demo' ? 'border-accent/40 text-accent' : 'border-primary/40 text-primary'}`}>{run.mode === 'demo' ? 'Demo · all simulated' : 'Live · Recruiter Finder + Gemini + Gmail'}</span>
             <span className="inline-flex items-center gap-1.5 text-muted-foreground" data-testid="status-stream">
               <span className={`h-1.5 w-1.5 rounded-full ${stream === 'open' ? 'bg-[hsl(158_40%_36%)]' : stream === 'closed' || stream === 'idle' ? 'bg-muted-foreground/40' : 'bg-[hsl(38_80%_50%)]'}`} />
               {streamLabel[stream]}
@@ -214,6 +228,20 @@ export function RunDetail({ run, stream, onSelect }: { run: Run; stream: StreamS
           className="inline-flex items-center gap-2 rounded-md border border-primary/40 bg-card px-4 py-2 text-sm text-primary">
           <ExternalLink className="h-4 w-4" /> Open connected Gmail Drafts — no email sent
         </a>
+      )}
+      {!savedDraft && readyToCopy && (
+        <div className="flex flex-wrap gap-2" data-testid="panel-gmail-compose">
+          {composeUrl && (
+            <a href={composeUrl} target="_blank" rel="noreferrer" data-testid="link-gmail-compose"
+              className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-foreground">
+              <Mail className="h-4 w-4" /> Open in Gmail Compose — nothing sent
+            </a>
+          )}
+          <button type="button" onClick={copyFinalEmail} data-testid="button-copy-email"
+            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm font-medium hover:bg-secondary/60">
+            <Copy className="h-4 w-4" /> {copied ? 'Copied!' : 'Copy To, Subject & Body'}
+          </button>
+        </div>
       )}
       {run.status === 'failed' && draftAttempted && (
         <p role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">Draft creation was attempted. Check the connected Gmail account's Drafts before manually starting a new run, to avoid duplicates. Nothing was sent.</p>

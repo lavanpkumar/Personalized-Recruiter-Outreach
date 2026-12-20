@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-const base = process.env.TEST_BASE_URL || "http://localhost:80/api";
+const base = process.env.TEST_BASE_URL || "http://127.0.0.1:3001/api";
 const resumeText = "Test resume: Software engineer building reliable TypeScript services and thoughtful React interfaces.";
 async function session() {
   const res = await fetch(base + "/session");
@@ -37,7 +37,10 @@ async function finish(id) {
   throw new Error("Run did not finish in time");
 }
 assert.equal((await request("/healthz")).status, "ok");
-assert.deepEqual(Object.keys(await request("/providers")).sort(), ["gmail", "hunter", "llm"]);
+const providers = await request("/providers");
+assert.equal(typeof providers.recruiterSearch, "boolean");
+assert.equal(typeof providers.llm, "boolean");
+assert.equal(typeof providers.gmail, "boolean");
 await request("/runs", { jobUrl: "file:///etc/passwd", resumeText, mode: "demo" }, 400);
 await request("/runs", { jobUrl: "http://127.0.0.1/job", resumeText, mode: "live" }, 400);
 await request("/runs", { jobUrl: "https://example.com/job", resumeText: "short", mode: "demo" }, 400);

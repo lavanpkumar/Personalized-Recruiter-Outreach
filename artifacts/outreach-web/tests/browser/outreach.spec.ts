@@ -10,8 +10,8 @@ test('recruiter choice survives reload and pre-fills approval with the chosen co
   const run = makeRun('choose-recruiter', 'completed', { mode: 'live' });
   run.status = 'waiting';
   run.recruiterContacts = [
-    { id: 'first', name: 'First Recruiter', position: 'Recruiter', email: 'first@example.com', confidence: 99, verificationStatus: 'valid', domain: 'example.com', organization: 'Example', provider: 'Hunter Domain Search', simulated: false },
-    { id: 'chosen', name: 'Chosen Partner', position: 'Talent Partner', email: 'chosen@example.com', confidence: null, verificationStatus: 'unknown', domain: 'example.com', organization: 'Example', provider: 'Hunter Domain Search', simulated: false },
+    { id: 'first', name: 'First Recruiter', position: 'Technical Recruiter', email: 'first@example.com', confidence: 95, relevanceScore: 95, matchReason: 'Publicly posted about hiring for this role', signalType: 'linkedin_hiring_post', linkedinUrl: 'https://www.linkedin.com/in/first-recruiter', verificationStatus: 'public_web', domain: 'example.com', organization: 'Example', provider: 'Gemini Web Research', simulated: false },
+    { id: 'chosen', name: 'Chosen Partner', position: 'Talent Partner', email: 'chosen@example.com', confidence: null, relevanceScore: null, matchReason: 'Tagged/thanked in a LinkedIn new-hire post', signalType: 'linkedin_announcement_tag', linkedinUrl: null, verificationStatus: 'pattern_inferred_mx_ok', domain: 'example.com', organization: 'Example', provider: 'Gemini Web Research', simulated: false },
   ];
   run.steps[3] = { ...run.steps[3]!, status: 'waiting', startedAt: null, output: {} };
   run.steps[4] = { ...run.steps[4]!, status: 'waiting', startedAt: null, output: {} };
@@ -22,6 +22,8 @@ test('recruiter choice survives reload and pre-fills approval with the chosen co
   await expect(page.getByTestId('panel-draft-approval')).toHaveCount(0);
   await page.reload();
   await expect(page.getByText('Confidence: not provided', { exact: false })).toBeVisible();
+  await expect(page.getByText('New-hire post tag', { exact: false })).toBeVisible();
+  await expect(page.getByText('Why likely in charge: Tagged/thanked in a LinkedIn new-hire post', { exact: false })).toBeVisible();
   await page.getByRole('radio', { name: /Chosen Partner/ }).check();
   await page.getByTestId('button-select-recruiter').click();
   await expect(page.getByTestId('panel-recruiter-selection')).toHaveCount(0);
@@ -109,7 +111,7 @@ test('unsupported and malformed uploads explain errors without replacing valid r
 });
 
 test('mode changes are explicit and live requests never inherit demo failure controls', async ({ page, api }) => {
-  api.providers = { hunter: true, llm: true, gmail: true, canLive: true, signedIn: true };
+  api.providers = { recruiterSearch: true, llm: true, gmail: true, canLive: true, signedIn: true };
   await page.goto('/');
   await fillForm(page);
   await expect(page.getByRole('button', { name: 'Start demo run' })).toBeVisible();
@@ -117,13 +119,13 @@ test('mode changes are explicit and live requests never inherit demo failure con
   await page.getByTestId('button-fail-3').click();
   await page.getByTestId('button-mode-live').click();
   await expect(page.getByTestId('button-fail-3')).toHaveCount(0);
-  await expect(page.getByText('Choose a returned recruiter before Claude generates outreach.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Choose a returned recruiter before Google Gemini generates outreach.', { exact: false })).toBeVisible();
   await page.getByTestId('button-mode-demo').click();
   await expect(page.getByTestId('button-fail-3')).toBeVisible();
   await page.getByTestId('button-mode-live').click();
   await page.getByRole('button', { name: 'Start live run' }).click();
   await expect(page.getByTestId('status-run')).toHaveText('completed');
-  await expect(page.getByText('Live · Hunter + Claude + Gmail', { exact: true })).toBeVisible();
+  await expect(page.getByText('Live · Recruiter Finder + Gemini + Gmail', { exact: true })).toBeVisible();
   expect(api.creates).toEqual([{ jobUrl: JOB_URL, resumeText: RESUME, mode: 'live' }]);
 });
 
@@ -139,7 +141,7 @@ test('SSE completion refreshes the detail and history; email and draft output ar
   expect(new URL(api.streamUrls[0]!).searchParams.get('after')).toBe('1');
   expect(api.detailReads).toContain('created-1');
   await page.getByTestId('button-step-4').click();
-  await expect(page.getByTestId('panel-step')).toContainText('Step 4 · Match & generate email with LLM');
+  await expect(page.getByTestId('panel-step')).toContainText('Step 4 · Generate outreach with Gemini');
   await expect(page.getByTestId('text-email-subject')).toHaveText(SUBJECT);
   await expect(page.getByTestId('text-email-body')).toHaveText(BODY);
   await expect(page.getByTestId('card-email')).toContainText('Email preview — not sent');

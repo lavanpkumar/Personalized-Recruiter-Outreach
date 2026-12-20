@@ -24,23 +24,20 @@ import {
 
 const queryClient = new QueryClient();
 
-const clerkPubKey = publishableKeyFromHost(
-  window.location.hostname,
-  import.meta.env.VITE_CLERK_PUBLISHABLE_KEY,
-);
+const clerkPubKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY
+  ? publishableKeyFromHost(
+      window.location.hostname,
+      import.meta.env.VITE_CLERK_PUBLISHABLE_KEY,
+    )
+  : undefined;
 
 const clerkProxyUrl = import.meta.env.VITE_CLERK_PROXY_URL;
-
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 function stripBase(path: string): string {
   return basePath && path.startsWith(basePath)
     ? path.slice(basePath.length) || '/'
     : path;
-}
-
-if (!clerkPubKey) {
-  throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY in .env file');
 }
 
 const clerkAppearance = {
@@ -142,10 +139,10 @@ function ClerkQueryClientCacheInvalidator() {
   return null;
 }
 
-function WithStrip({ children }: { children: ReactNode }) {
+function WithStrip({ children, clerkEnabled }: { children: ReactNode; clerkEnabled: boolean }) {
   return (
     <>
-      <AccountStrip />
+      <AccountStrip clerkEnabled={clerkEnabled} />
       {children}
     </>
   );
@@ -158,7 +155,7 @@ function HomeRedirect() {
         <Redirect to={`/user-portal${window.location.search}`} replace />
       </Show>
       <Show when="signed-out">
-        <WithStrip>
+        <WithStrip clerkEnabled={true}>
           <Home />
         </WithStrip>
       </Show>
@@ -170,7 +167,7 @@ function UserPortal() {
   return (
     <>
       <Show when="signed-in">
-        <WithStrip>
+        <WithStrip clerkEnabled={true}>
           <Home />
         </WithStrip>
       </Show>
@@ -181,11 +178,11 @@ function UserPortal() {
   );
 }
 
-function ConnectionsPage() {
+function ClerkConnectionsPage() {
   return (
     <>
       <Show when="signed-in">
-        <WithStrip>
+        <WithStrip clerkEnabled={true}>
           <Connections />
         </WithStrip>
       </Show>
@@ -196,17 +193,33 @@ function ConnectionsPage() {
   );
 }
 
+function StandaloneHome() {
+  return (
+    <WithStrip clerkEnabled={false}>
+      <Home />
+    </WithStrip>
+  );
+}
+
+function StandaloneConnections() {
+  return (
+    <WithStrip clerkEnabled={false}>
+      <Connections />
+    </WithStrip>
+  );
+}
+
 function RoutedErrorBoundary({ children }: { children: ReactNode }) {
   const [location] = useLocation();
   return <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>;
 }
 
-function ClerkProviderWithRoutes() {
+function ClerkProviderWithRoutes({ pubKey }: { pubKey: string }) {
   const [, setLocation] = useLocation();
 
   return (
     <ClerkProvider
-      publishableKey={clerkPubKey}
+      publishableKey={pubKey}
       proxyUrl={clerkProxyUrl}
       appearance={clerkAppearance}
       signInUrl={`${basePath}/sign-in`}
@@ -235,7 +248,7 @@ function ClerkProviderWithRoutes() {
             <Switch>
               <Route path="/" component={HomeRedirect} />
               <Route path="/user-portal" component={UserPortal} />
-              <Route path="/connections" component={ConnectionsPage} />
+              <Route path="/connections" component={ClerkConnectionsPage} />
               <Route path="/sign-in/*?" component={SignInPage} />
               <Route path="/sign-up/*?" component={SignUpPage} />
               <Route component={NotFound} />
@@ -248,10 +261,28 @@ function ClerkProviderWithRoutes() {
   );
 }
 
+function StandaloneRoutes() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <RoutedErrorBoundary>
+          <Switch>
+            <Route path="/" component={StandaloneHome} />
+            <Route path="/user-portal" component={StandaloneHome} />
+            <Route path="/connections" component={StandaloneConnections} />
+            <Route component={NotFound} />
+          </Switch>
+        </RoutedErrorBoundary>
+        <Toaster />
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
 function App() {
   return (
     <WouterRouter base={basePath}>
-      <ClerkProviderWithRoutes />
+      {clerkPubKey ? <ClerkProviderWithRoutes pubKey={clerkPubKey} /> : <StandaloneRoutes />}
     </WouterRouter>
   );
 }

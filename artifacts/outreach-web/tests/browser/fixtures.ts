@@ -7,7 +7,7 @@ export const SUBJECT = 'Software engineer — Zoë García';
 export const BODY = 'Hi Alex,\n\nMy TypeScript and React experience fits this role.\n\nThanks,\nZoë';
 export const TIMESTAMP = '2026-11-12T10:00:00.000Z';
 export const FAILURE_MESSAGE = `Intentional demo failure: ${'recruiter_lookup_'.repeat(16)}\nNo provider was contacted.`;
-const NAMES = ['Ingest link & resume', 'Scrape job details', 'Find recruiter with Hunter', 'Match & generate email with LLM', 'Create Gmail draft'];
+const NAMES = ['Ingest link & resume', 'Scrape job details', 'Find role-specific recruiters', 'Generate outreach with Gemini', 'Prepare Gmail draft'];
 
 export function makeRun(id: string, status: Run['status'] = 'completed', input: Partial<RunInput> = {}, retryOf: string | null = null): Run {
   const failedStep = input.demoFailureStep ?? 3;
@@ -55,7 +55,7 @@ export class MockApi {
   approvals: DraftApproval[] = [];
   approvalError: string | null = null;
   selections: { contactId: string }[] = [];
-  providers: Providers = { hunter: false, llm: false, gmail: false, canLive: false, signedIn: false };
+  providers: Providers = { recruiterSearch: true, llm: false, gmail: false, canLive: false, signedIn: false };
 
   async handle(route: Route) {
     const request = route.request();

@@ -6,7 +6,7 @@ import { FileText, Upload, AlertTriangle, ArrowRight, X } from 'lucide-react';
 import { errMsg } from '@/lib/run-utils';
 import { CompanyFields } from './company-fields';
 
-const STEP_NAMES = ['Ingest link & resume', 'Scrape job details', 'Find recruiter with Hunter', 'Match & generate email with LLM', 'Create Gmail draft'];
+const STEP_NAMES = ['Ingest link & resume', 'Scrape job details', 'Find role-specific recruiters', 'Generate outreach with Gemini', 'Prepare Gmail draft'];
 
 export function NewRunForm({ providers, onCreated }: { providers?: Providers; onCreated: (id: string) => void }) {
   const qc = useQueryClient();
@@ -111,9 +111,9 @@ export function NewRunForm({ providers, onCreated }: { providers?: Providers; on
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
           {mode === 'demo'
             ? 'Every provider is simulated. No network calls, no real Gmail draft — the draft shown is a mock.'
-            : `Fetches the job page and queries Hunter. Choose a returned recruiter before Claude generates outreach. ${providers?.isOwner ? 'Uses your owner-only workspace services.' : 'Uses only your personal connections, never the owner’s accounts or credits.'} Review the recipient and email before saving a draft. Nothing is ever sent.`}
+            : 'Fetches the job page and runs the free role-specific recruiter finder. Choose a returned recruiter before Google Gemini generates outreach. Review and edit the recipient and email before saving a draft or opening Gmail Compose. Nothing is ever sent.'}
         </p>
-        {!providers?.canLive && <p className="mt-2 text-xs text-muted-foreground">{providers?.isOwner ? 'One of your workspace services is unavailable. Open Connections to review its status.' : 'Live mode is reserved for the verified owner in this release. Everyone can try Demo without connecting any services.'}</p>}
+        {!providers?.canLive && <p className="mt-2 text-xs text-muted-foreground">Add a free Google Gemini API key in Connections (or set GEMINI_API_KEY in .env) to enable Live mode. Demo mode works right away.</p>}
       </div>
 
       {mode === 'demo' && (

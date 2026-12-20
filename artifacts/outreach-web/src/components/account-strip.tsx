@@ -1,11 +1,14 @@
 import { Show, useClerk, useUser } from '@clerk/react';
 import { Link, useLocation } from 'wouter';
 import { KeyRound, LogIn, LogOut } from 'lucide-react';
-import { useGetConnections } from '@workspace/api-client-react';
+import { useGetConnections, useGetProviders } from '@workspace/api-client-react';
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
 
-function AccountStatus() {
+const linkCls =
+  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium hover-elevate';
+
+function ClerkAccountStatus() {
   const { user } = useUser();
   const { data, isLoading } = useGetConnections();
   const label = isLoading
@@ -30,16 +33,14 @@ function AccountStatus() {
   );
 }
 
-export function AccountStrip() {
+function ClerkStrip() {
   const { signOut } = useClerk();
   const [location] = useLocation();
-  const linkCls =
-    'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium hover-elevate';
   return (
     <div className="border-b border-border bg-sidebar/80 backdrop-blur" data-testid="strip-account">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 sm:px-6">
         <Show when="signed-in">
-          <AccountStatus />
+          <ClerkAccountStatus />
           <div className="flex shrink-0 items-center gap-1">
             {location !== '/connections' ? (
               <Link href="/connections" className={linkCls} data-testid="link-connections">
@@ -75,4 +76,36 @@ export function AccountStrip() {
       </div>
     </div>
   );
+}
+
+function StandaloneStrip() {
+  const [location] = useLocation();
+  const { data } = useGetProviders();
+  return (
+    <div className="border-b border-border bg-sidebar/80 backdrop-blur" data-testid="strip-account">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 sm:px-6">
+        <span className="flex min-w-0 items-center gap-2" data-testid="status-account">
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${data?.canLive ? 'bg-[hsl(var(--chart-3))]' : 'bg-accent'}`} />
+          <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
+            {data?.canLive ? 'Local workspace · Gemini ready' : 'Local workspace · Demo ready'}
+          </span>
+        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          {location !== '/connections' ? (
+            <Link href="/connections" className={linkCls} data-testid="link-connections">
+              <KeyRound className="h-3.5 w-3.5" /> Connections
+            </Link>
+          ) : (
+            <Link href="/" className={linkCls} data-testid="link-workbench">
+              Workbench
+            </Link>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AccountStrip({ clerkEnabled = false }: { clerkEnabled?: boolean }) {
+  return clerkEnabled ? <ClerkStrip /> : <StandaloneStrip />;
 }
