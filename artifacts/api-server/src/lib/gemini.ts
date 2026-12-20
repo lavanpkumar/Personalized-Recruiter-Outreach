@@ -1,7 +1,14 @@
 import { PipelineError } from "./pipeline-error";
 
 export function geminiModel(): string {
-  return process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  return process.env.GEMINI_MODEL?.trim() || "gemini-helium";
+}
+
+export function geminiSearchModels(): string[] {
+  const configured = process.env.GEMINI_SEARCH_MODEL?.trim();
+  const primary = configured || geminiModel();
+  const fallbacks = [primary, "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"];
+  return [...new Set(fallbacks.filter(Boolean))];
 }
 
 export function geminiConfigured(): boolean {
@@ -121,36 +128,39 @@ export type GroundedSearchResult = {
 export async function geminiGroundedSearch(prompt: string, apiKey: string): Promise<GroundedSearchResult | null> {
   const key = apiKey.trim();
   if (!key) return null;
-  const model = geminiModel();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": key,
-      },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        tools: [{ google_search: {} }],
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 4096,
+  for (const model of geminiSearchModels()) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": key,
         },
-      }),
-      signal: AbortSignal.timeout(45_000),
-    });
-    if (!response.ok) return null;
-    const payload = await response.json() as GeminiResponse;
-    const candidate = payload.candidates?.[0];
-    const text = (candidate?.content?.parts ?? []).map(p => p.text ?? "").join("").trim();
-    const groundingChunks = (candidate?.groundingMetadata?.groundingChunks ?? [])
-      .filter((c): c is { web: { uri: string; title?: string } } => typeof c.web?.uri === "string")
-      .map(c => ({ uri: c.web.uri, title: c.web.title ?? "" }));
-    const webSearchQueries = candidate?.groundingMetadata?.webSearchQueries ?? [];
-    return { text, groundingChunks, webSearchQueries };
-  } catch {
-    return null;
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 4096,
+          },
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!response.ok) continue;
+      const payload = await response.json() as GeminiResponse;
+      const candidate = payload.candidates?.[0];
+      const text = (candidate?.content?.parts ?? []).map(p => p.text ?? "").join("").trim();
+      if (!text) continue;
+      const groundingChunks = (candidate?.groundingMetadata?.groundingChunks ?? [])
+        .filter((c): c is { web: { uri: string; title?: string } } => typeof c.web?.uri === "string")
+        .map(c => ({ uri: c.web.uri, title: c.web.title ?? "" }));
+      const webSearchQueries = candidate?.groundingMetadata?.webSearchQueries ?? [];
+      return { text, groundingChunks, webSearchQueries };
+    } catch {
+      continue;
+    }
   }
+  return null;
 }

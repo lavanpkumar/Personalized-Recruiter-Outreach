@@ -83,6 +83,33 @@ test("Gemini generateEmail uses safe header auth, structured JSON, and safe erro
   }
 });
 
+test("Gemini grounded search falls back to gemini-2.5-flash-lite when primary model rejects search grounding", async () => {
+  const { geminiGroundedSearch } = await import("./gemini");
+  const original = globalThis.fetch;
+  const calledModels: string[] = [];
+  try {
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      const m = url.match(/\/models\/([^:]+):generateContent/);
+      if (m?.[1]) calledModels.push(decodeURIComponent(m[1]));
+      if (calledModels.length === 1) {
+        return new Response("Search grounding requires billing on this model", { status: 400 });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: { parts: [{ text: '{"candidates":[]}' }] },
+          groundingMetadata: { webSearchQueries: ["acme recruiter"], groundingChunks: [{ web: { uri: "https://example.com", title: "Example" } }] },
+        }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const res = await geminiGroundedSearch("find recruiters", "test-key");
+    assert.equal(res?.text, '{"candidates":[]}');
+    assert.deepEqual(calledModels, ["gemini-helium", "gemini-2.5-flash-lite"]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("draft MIME preserves Unicode, uses the reviewed recipient, and rejects header injection", () => {
   const email = { to: "talent@example.com", subject: "Développeur — interest", body: "Hello,\nMy experience includes TypeScript.\nThank you." };
   const mime = Buffer.from(draftMessage("test-run", email), "base64url").toString("utf8");
