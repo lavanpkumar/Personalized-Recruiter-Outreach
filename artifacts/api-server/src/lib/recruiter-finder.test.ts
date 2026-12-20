@@ -5,9 +5,11 @@ import {
   detectEmailPattern,
   formatCorporateEmail,
   scoreCandidate,
+  parseWebSearchHits,
   parseLinkedInSearchHtml,
   findRecruiters,
   type RawCandidate,
+  type WebSearchHit,
 } from "./recruiter-finder";
 import { PipelineError } from "./pipeline-error";
 
@@ -71,7 +73,7 @@ test("scoreCandidate ranks direct posting, hiring posts, new-hire tags, and spec
     sourceUrl: "https://www.linkedin.com/in/samtaylor",
     linkedinUrl: "https://www.linkedin.com/in/samtaylor",
     location: null,
-    provider: "Gemini Web Research",
+    provider: "Tavily + Gemini Analysis",
     ...overrides,
   });
 
@@ -95,9 +97,73 @@ test("scoreCandidate ranks direct posting, hiring posts, new-hire tags, and spec
   }), profile);
 
   assert.ok(direct.relevanceScore > announcementTag.relevanceScore, "direct posting contact should outrank announcement tag");
-  assert.ok(announcementTag.relevanceScore > genericHr.relevanceScore + 25, "new-hire tagged technical recruiter must far outrank generic HR");
+  assert.ok(announcementTag.relevanceScore > genericHr.relevanceScore + 35, "new-hire tagged technical recruiter must far outrank generic HR");
   assert.match(announcementTag.matchReason, /new-hire post/i);
+  assert.match(announcementTag.matchReason, /engineering recruiting specialty/i);
   assert.match(announcementTag.matchReason, /payments/i);
+});
+
+test("parseWebSearchHits keeps current company recruiters, excludes former employees, and parses new-hire thank-you posts", () => {
+  const profile = analyzeJobProfile({
+    title: "Senior Software Engineer",
+    company: "Salesforce",
+    companyDomain: "salesforce.com",
+    location: "San Francisco, CA",
+    description: "Build cloud services at Salesforce in San Francisco.",
+  });
+
+  const hits: WebSearchHit[] = [
+    {
+      url: "https://www.linkedin.com/in/aprilfreese",
+      title: "April Freese - Technical Recruiter at Salesforce | LinkedIn",
+      content: [
+        "# April Freese (She/Her)",
+        "Headline: Technical Recruiter at Salesforce | Hiring Software Engineers in San Francisco #Hiring",
+        "Location: San Francisco, California, United States",
+        "## Experience",
+        "- Technical Recruiter at Salesforce (Jan 2022 to present)",
+      ].join("\n"),
+      queryKind: "profile",
+    },
+    {
+      url: "https://www.linkedin.com/in/rachel-pearl",
+      title: "Rachel Pearl - Sr. Technical Recruiter at Apple | LinkedIn",
+      content: [
+        "# Rachel Pearl",
+        "Headline: Sr. Technical Recruiter at Apple",
+        "Current role: Sr. Technical Recruiter at Apple",
+        "Location: San Francisco, California, United States",
+        "## Experience",
+        "- Sr. Technical Recruiter at Apple (2018 to present)",
+        "- Technical Recruiter at Salesforce (2012 - 2014)",
+      ].join("\n"),
+      queryKind: "profile",
+    },
+    {
+      url: "https://www.linkedin.com/posts/new-grad_salesforce-offer-123",
+      title: "Excited to join Salesforce as a Software Engineer!",
+      content: "Thrilled to share I am joining Salesforce! Huge thank you to my recruiter Elena Gomez and hiring manager Marcus Chen for making the interview process smooth.",
+      queryKind: "post",
+    },
+  ];
+
+  const parsed = parseWebSearchHits(hits, profile);
+  assert.equal(parsed.length, 3, "Should keep April Freese + Elena Gomez + Marcus Chen and exclude former employee Rachel Pearl");
+  assert.ok(!parsed.some(c => c.name === "Rachel Pearl"), "Former employee must be excluded");
+
+  const april = parsed.find(c => c.name === "April Freese");
+  assert.ok(april);
+  assert.equal(april.signalType, "linkedin_hiring_post");
+  assert.equal(april.location, "San Francisco, California, United States");
+
+  const elena = parsed.find(c => c.name === "Elena Gomez");
+  assert.ok(elena);
+  assert.equal(elena.signalType, "linkedin_announcement_tag");
+
+  const marcus = parsed.find(c => c.name === "Marcus Chen");
+  assert.ok(marcus);
+  assert.equal(marcus.signalType, "linkedin_announcement_tag");
+  assert.match(marcus.position, /Hiring Manager/i);
 });
 
 test("parseLinkedInSearchHtml extracts matching LinkedIn profiles and hiring posts while ignoring unrelated companies", () => {
@@ -132,59 +198,115 @@ test("parseLinkedInSearchHtml extracts matching LinkedIn profiles and hiring pos
   assert.equal(parsedPosts[0]!.name, "David Kim");
 });
 
-test("findRecruiters combines direct contacts and Gemini search grounding, filters placeholders, and ranks by job relevance", async () => {
+test("findRecruiters uses Tavily keyless search + ungrounded Gemini JSON refinement, enforces URL grounding, and ranks by relevance", async () => {
   const originalFetch = globalThis.fetch;
+  const originalTavilyKey = process.env.TAVILY_API_KEY;
+  const originalSerperKey = process.env.SERPER_API_KEY;
+  delete process.env.TAVILY_API_KEY;
+  delete process.env.SERPER_API_KEY;
+
+  let tavilyCalls = 0;
+  let geminiCalls = 0;
+
   try {
     globalThis.fetch = async (input, init) => {
       const url = new URL(String(input));
-      assert.equal(url.hostname, "generativelanguage.googleapis.com");
-      assert.equal((init?.headers as Record<string, string>)["x-goog-api-key"], "test-gemini-key");
-      const body = JSON.parse(String(init?.body));
-      assert.deepEqual(body.tools, [{ google_search: {} }]);
-      return new Response(JSON.stringify({
-        candidates: [{
-          finishReason: "STOP",
-          content: {
-            parts: [{
-              text: JSON.stringify({
-                companyDomain: "acme.com",
-                emailPatternHint: "first.last",
-                candidates: [
-                  {
-                    name: "Jane Doe",
-                    position: "Technical Recruiter",
-                    email: null,
-                    signalType: "role_matched_recruiter",
-                    evidence: "Placeholder should be rejected",
-                  },
-                  {
-                    name: "Priya Patel",
-                    position: "University Recruiter — Engineering",
-                    email: null,
-                    signalType: "linkedin_announcement_tag",
-                    evidence: "Tagged by incoming SWE intern thanking Priya for guiding their Acme interview",
-                    sourceUrl: "https://www.linkedin.com/posts/new-hire_acme-intern-123",
-                    linkedinUrl: "https://www.linkedin.com/in/priya-patel-recruiting",
-                    location: "San Francisco",
-                  },
-                  {
-                    name: "Jordan Lee",
-                    position: "Human Resources Generalist",
-                    email: "jordan.lee@acme.com",
-                    signalType: "role_matched_recruiter",
-                    evidence: "HR team at Acme",
-                    linkedinUrl: "https://www.linkedin.com/in/jordan-lee",
-                    location: "Austin",
-                  },
-                ],
-              }),
-            }],
-          },
-          groundingMetadata: {
-            groundingChunks: [{ web: { uri: "https://www.linkedin.com/posts/new-hire_acme-intern-123", title: "Acme Intern Post" } }],
-          },
-        }],
-      }), { status: 200, headers: { "content-type": "application/json" } });
+
+      if (url.hostname === "api.tavily.com") {
+        tavilyCalls += 1;
+        const headers = init?.headers as Record<string, string>;
+        assert.equal(headers["X-Tavily-Access-Mode"], "keyless");
+        const body = JSON.parse(String(init?.body)) as { query: string };
+
+        if (body.query.includes("linkedin.com/in")) {
+          return new Response(JSON.stringify({
+            results: [
+              {
+                url: "https://www.linkedin.com/in/priya-patel-recruiting",
+                title: "Priya Patel - University Recruiter at Acme | LinkedIn",
+                content: "# Priya Patel\nHeadline: University Recruiter — Engineering at Acme\nLocation: San Francisco, CA",
+              },
+              {
+                url: "https://www.linkedin.com/in/jordan-lee",
+                title: "Jordan Lee - Human Resources Generalist at Acme | LinkedIn",
+                content: "# Jordan Lee\nHeadline: Human Resources Generalist at Acme\nLocation: Austin, TX",
+              },
+            ],
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+
+        return new Response(JSON.stringify({
+          results: [
+            {
+              url: "https://www.linkedin.com/posts/new-hire_acme-intern-123",
+              title: "New SWE Intern at Acme!",
+              content: "Excited to join Acme as a Software Engineering Intern! Thank you to my recruiter Priya Patel for guiding my interview process.",
+            },
+          ],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+
+      if (url.hostname === "generativelanguage.googleapis.com") {
+        geminiCalls += 1;
+        assert.equal((init?.headers as Record<string, string>)["x-goog-api-key"], "test-gemini-key");
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        assert.equal(body.tools, undefined, "Must use plain ungrounded Gemini free-tier call without google_search tool");
+        assert.equal((body.generationConfig as Record<string, unknown>)?.responseMimeType, "application/json");
+
+        return new Response(JSON.stringify({
+          candidates: [{
+            finishReason: "STOP",
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  companyDomain: "acme.com",
+                  emailPatternHint: "first.last",
+                  candidates: [
+                    {
+                      name: "Jane Doe",
+                      position: "Technical Recruiter",
+                      email: null,
+                      signalType: "role_matched_recruiter",
+                      evidence: "Placeholder should be rejected",
+                      sourceUrl: "https://www.linkedin.com/in/priya-patel-recruiting",
+                    },
+                    {
+                      name: "Hallucinated Person",
+                      position: "University Recruiter",
+                      email: null,
+                      signalType: "role_matched_recruiter",
+                      evidence: "Invented URL not in Tavily results must be rejected",
+                      sourceUrl: "https://www.linkedin.com/in/does-not-exist",
+                    },
+                    {
+                      name: "Priya Patel",
+                      position: "University Recruiter — Engineering",
+                      email: null,
+                      signalType: "linkedin_announcement_tag",
+                      evidence: "Tagged by incoming SWE intern thanking Priya for guiding their Acme interview",
+                      sourceUrl: "https://www.linkedin.com/posts/new-hire_acme-intern-123",
+                      linkedinUrl: "https://www.linkedin.com/in/priya-patel-recruiting",
+                      location: "San Francisco",
+                    },
+                    {
+                      name: "Jordan Lee",
+                      position: "Human Resources Generalist",
+                      email: "jordan.lee@acme.com",
+                      signalType: "role_matched_recruiter",
+                      evidence: "HR team at Acme",
+                      sourceUrl: "https://www.linkedin.com/in/jordan-lee",
+                      linkedinUrl: "https://www.linkedin.com/in/jordan-lee",
+                      location: "Austin",
+                    },
+                  ],
+                }),
+              }],
+            },
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+
+      throw new Error(`Unexpected fetch URL in test: ${url.href}`);
     };
 
     const contacts = await findRecruiters({
@@ -195,9 +317,11 @@ test("findRecruiters combines direct contacts and Gemini search grounding, filte
       description: "Summer software engineering internship in San Francisco.",
       directContacts: [],
       observedEmails: [],
-    }, { geminiApiKey: "test-gemini-key", skipPublicFallback: true });
+    }, { geminiApiKey: "test-gemini-key" });
 
-    assert.equal(contacts.length, 2, "Placeholder Jane Doe must be filtered out");
+    assert.equal(tavilyCalls, 2, "Should run both LinkedIn profile and post Tavily queries");
+    assert.equal(geminiCalls, 1, "Should run one plain ungrounded Gemini refinement call");
+    assert.equal(contacts.length, 2, "Placeholder Jane Doe and ungrounded URL candidate must be filtered out");
     assert.equal(contacts[0]!.name, "Priya Patel", "New-hire tagged University Recruiter must rank #1 over generic HR");
     assert.equal(contacts[0]!.email, "priya.patel@acme.com");
     assert.equal(contacts[0]!.signalType, "linkedin_announcement_tag");
@@ -212,5 +336,7 @@ test("findRecruiters combines direct contacts and Gemini search grounding, filte
     );
   } finally {
     globalThis.fetch = originalFetch;
+    if (originalTavilyKey !== undefined) process.env.TAVILY_API_KEY = originalTavilyKey;
+    if (originalSerperKey !== undefined) process.env.SERPER_API_KEY = originalSerperKey;
   }
 });

@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { resolveMx } from "node:dns/promises";
 import { load } from "cheerio";
 import type { RecruiterContact } from "@workspace/api-zod";
-import { geminiGroundedSearch } from "./gemini";
+import { geminiJsonCompletion } from "./gemini";
 import { classifyFunctionArea, classifySeniority, normalizeCompanyHints, type DirectPageContact } from "./public-page";
 import { PipelineError } from "./pipeline-error";
+import { logger } from "./logger";
 
 export type EmailPattern = "first.last" | "flast" | "first_last" | "firstlast" | "first";
 
@@ -47,6 +48,13 @@ export type RawCandidate = {
   provider: string;
 };
 
+export type WebSearchHit = {
+  url: string;
+  title: string;
+  content: string;
+  queryKind: "profile" | "post";
+};
+
 const mxCache = new Map<string, boolean>();
 
 const PLACEHOLDER_NAMES = /^(jane doe|john doe|john smith|jane smith|test user|recruiter name|hiring manager|unknown|n\/a|name not provided|recruiter|talent acquisition)$/i;
@@ -54,7 +62,7 @@ const PLACEHOLDER_NAMES = /^(jane doe|john doe|john smith|jane smith|test user|r
 const SPECIALTY_MAP: Record<string, { titles: string[]; regex: RegExp }> = {
   campus_early_career: {
     titles: ["University Recruiter", "Campus Recruiter", "Early Career Recruiter", "Emerging Talent Recruiter"],
-    regex: /\b(university|campus|early career|emerging talent|student|intern|new grad|graduate)\b/i,
+    regex: /\b(university|campus|early career|emerging talent|student|intern|new grad|graduate|futureforce)\b/i,
   },
   ml_ai: {
     titles: ["AI/ML Recruiter", "Technical Recruiter", "Research Recruiter", "Engineering Recruiter"],
@@ -98,7 +106,7 @@ const SPECIALTY_MAP: Record<string, { titles: string[]; regex: RegExp }> = {
   },
   general: {
     titles: ["Technical Recruiter", "Talent Acquisition Partner", "Senior Recruiter", "Recruiting Lead"],
-    regex: /\b(recruit|talent|staffing|sourc)\b/i,
+    regex: /\b(recruit\w*|talent|staffing|sourc\w*)\b/i,
   },
 };
 
@@ -109,6 +117,7 @@ const TEAM_KEYWORD_CANDIDATES = [
   "identity", "trust", "safety", "marketplace", "supply chain", "logistics", "robotics",
   "embedded", "firmware", "hardware", "compiler", "database", "storage", "networking",
   "developer", "api", "sdk", "commerce", "consumer", "healthcare", "climate", "gaming",
+  "agentforce", "mulesoft", "tableau", "slack", "crm",
 ];
 
 export function analyzeJobProfile(job: Record<string, unknown>): JobProfile {
@@ -274,7 +283,6 @@ export function scoreCandidate(candidate: RawCandidate, profile: JobProfile): { 
   const text = `${candidate.position} ${candidate.evidence} ${candidate.location ?? ""}`.toLowerCase();
   const specialty = SPECIALTY_MAP[profile.functionArea] ?? SPECIALTY_MAP.general!;
 
-  // 1. Signal strength
   switch (candidate.signalType) {
     case "job_posting_direct":
       score += 48;
@@ -301,10 +309,9 @@ export function scoreCandidate(candidate: RawCandidate, profile: JobProfile): { 
       break;
   }
 
-  // 2. Role / function specialty alignment
   const isHiringMgr = /\b(hiring manager|engineering manager|director of|head of|vp of|team lead|staff engineer)\b/i.test(candidate.position);
-  const isSpecialist = specialty.regex.test(candidate.position) && /\b(recruit|talent|staffing|sourc)\b/i.test(candidate.position);
-  const isGeneralRecruiter = /\b(recruit|talent acquisition|talent partner|sourcer|staffing)\b/i.test(candidate.position);
+  const isSpecialist = specialty.regex.test(candidate.position) && /\b(recruit\w*|talent|staffing|sourc\w*)\b/i.test(candidate.position);
+  const isGeneralRecruiter = /\b(recruit\w*|talent acquisition|talent partner|sourc\w*|staffing)\b/i.test(candidate.position);
   const isGenericHr = /\b(human resources|people ops|people operations|\bhr\b)\b/i.test(candidate.position);
 
   if (isSpecialist) {
@@ -321,21 +328,18 @@ export function scoreCandidate(candidate: RawCandidate, profile: JobProfile): { 
     reasons.push("General HR / People Ops");
   }
 
-  // 3. Team / domain keyword overlap
   const matchedKeywords = profile.teamKeywords.filter(kw => new RegExp(`\\b${kw.replace(/\s+/g, "\\s+")}\\b`, "i").test(text));
   if (matchedKeywords.length > 0) {
     score += Math.min(16, 10 + (matchedKeywords.length - 1) * 3);
     reasons.push(`Team match (${matchedKeywords.slice(0, 2).join(", ")})`);
   }
 
-  // 4. Location match
   const matchedLocation = profile.locationTokens.find(loc => loc.length >= 3 && text.includes(loc));
   if (matchedLocation) {
     score += 10;
     reasons.push(`Location match (${matchedLocation.replace(/(^|\s)\w/g, m => m.toUpperCase())})`);
   }
 
-  // 5. Email certainty bonus
   if (candidate.emailSource === "published_on_job_page") {
     score += 8;
   } else if (candidate.emailSource === "public_web") {
@@ -360,7 +364,7 @@ function isValidRealName(name: string): boolean {
   if (clean.length < 4 || clean.length > 80) return false;
   if (PLACEHOLDER_NAMES.test(clean)) return false;
   const parts = clean.split(/\s+/);
-  return parts.length >= 2 && parts.length <= 4 && /^[A-Za-zÀ-ÖØ-öø-ÿ'-]+$/.test(parts[0]!);
+  return parts.length >= 2 && parts.length <= 4 && /^[A-Za-zÀ-ÖØ-öø-ÿ'-]+$/.test(parts[0]!) && /^[A-Za-zÀ-ÖØ-öø-ÿ'-]{2,}$/.test(parts[parts.length - 1]!);
 }
 
 function sanitizeHttpUrl(raw: unknown): string | null {
@@ -393,84 +397,282 @@ export function extractJsonFromText(text: string): Record<string, unknown> | nul
   }
 }
 
-async function searchWithGeminiGrounding(
+// ── Free Web Search Providers (Tavily Keyless / Keyed + Optional Serper) ──
+
+async function searchTavily(query: string, queryKind: "profile" | "post"): Promise<WebSearchHit[]> {
+  const apiKey = process.env.TAVILY_API_KEY?.trim();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : { "X-Tavily-Access-Mode": "keyless" }),
+  };
+  try {
+    const response = await fetch("https://api.tavily.com/search", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        query,
+        search_depth: "basic",
+        max_results: 6,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      logger.warn({ status: response.status, queryKind }, "Tavily search returned non-OK status");
+      return [];
+    }
+    const payload = await response.json() as { results?: Array<{ url?: string; title?: string; content?: string }> };
+    return (payload.results ?? [])
+      .filter(r => typeof r.url === "string" && typeof r.content === "string")
+      .map(r => ({
+        url: r.url!,
+        title: String(r.title ?? ""),
+        content: String(r.content ?? "").slice(0, 1500),
+        queryKind,
+      }));
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : "unknown", queryKind }, "Tavily search request failed");
+    return [];
+  }
+}
+
+async function searchSerper(query: string, queryKind: "profile" | "post"): Promise<WebSearchHit[]> {
+  const apiKey = process.env.SERPER_API_KEY?.trim();
+  if (!apiKey) return [];
+  try {
+    const response = await fetch("https://google.serper.dev/search", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-KEY": apiKey,
+      },
+      body: JSON.stringify({ q: query, num: 6 }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) return [];
+    const payload = await response.json() as { organic?: Array<{ link?: string; title?: string; snippet?: string }> };
+    return (payload.organic ?? [])
+      .filter(r => typeof r.link === "string")
+      .map(r => ({
+        url: r.link!,
+        title: String(r.title ?? ""),
+        content: String(r.snippet ?? "").slice(0, 1000),
+        queryKind,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+async function runLiveWebSearches(profile: JobProfile): Promise<WebSearchHit[]> {
+  const primarySpecialty = profile.targetRecruiterTitles[0] ?? "Technical Recruiter";
+  const locationOrTeam = profile.locationTokens[0] ?? profile.teamKeywords[0] ?? "";
+  const shortRole = profile.title.split(/[-,|—–(]/)[0]?.trim() || profile.functionArea.replace(/_/g, " ");
+
+  const profileQuery = `site:linkedin.com/in "${profile.company}" "${primarySpecialty}" ${locationOrTeam ? `"${locationOrTeam}"` : ""}`.trim();
+  const postQuery = `site:linkedin.com/posts "${profile.company}" ("recruiter" OR "hiring" OR "thank you") "${shortRole}"`.trim();
+
+  const tasks: Promise<WebSearchHit[]>[] = [
+    searchTavily(profileQuery, "profile"),
+    searchTavily(postQuery, "post"),
+  ];
+  if (process.env.SERPER_API_KEY?.trim()) {
+    tasks.push(searchSerper(profileQuery, "profile"), searchSerper(postQuery, "post"));
+  }
+
+  const settled = await Promise.all(tasks);
+  const seenUrls = new Set<string>();
+  const hits: WebSearchHit[] = [];
+  for (const batch of settled) {
+    for (const hit of batch) {
+      const key = hit.url.toLowerCase();
+      if (seenUrls.has(key)) continue;
+      seenUrls.add(key);
+      hits.push(hit);
+    }
+  }
+  return hits;
+}
+
+// ── Deterministic Parser for Tavily / Serper LinkedIn Results ──
+
+export function parseWebSearchHits(hits: WebSearchHit[], profile: JobProfile): RawCandidate[] {
+  const companyLower = profile.company.toLowerCase();
+  const candidates: RawCandidate[] = [];
+
+  for (const hit of hits) {
+    const url = sanitizeHttpUrl(hit.url);
+    if (!url) continue;
+
+    if (/linkedin\.com\/in\//i.test(url)) {
+      // Tavily returns structured markdown: "# Name\nHeadline: ...\nLocation: ...\n## Experience\n- ..."
+      const nameMatch = hit.content.match(/^#\s+([^\n]+)/m) ?? hit.title.match(/^([^-–—|]+)/);
+      const name = (nameMatch?.[1] ?? "").replace(/\([^)]*\)/g, " ").replace(/,.*$/, "").replace(/\s+/g, " ").trim();
+      if (!isValidRealName(name)) continue;
+
+      const headlineMatch = hit.content.match(/^Headline:\s*([^\n]+)/im);
+      const currentRoleMatch = hit.content.match(/^Current role:\s*([^\n]+)/im);
+      const locationMatch = hit.content.match(/^Location:\s*([^\n]+)/im);
+      const experiencePresent = hit.content.match(/^-\s+([^\n]*(?:to\s+present|[-–—]\s*present)[^\n]*)/im);
+
+      const headline = headlineMatch?.[1]?.trim() || hit.title.replace(/\s*\|\s*LinkedIn.*$/i, "").split(/\s+[-–—]\s+/).slice(1).join(" · ").trim();
+      const currentContext = `${headline} ${currentRoleMatch?.[1] ?? ""} ${experiencePresent?.[1] ?? ""}`.toLowerCase();
+
+      // Exclude former employees whose current headline/role is at a different company!
+      if (headline && !currentContext.includes(companyLower)) continue;
+      if (!headline && !hit.content.toLowerCase().includes(companyLower)) continue;
+      if (!/recruit|talent|staffing|hiring|sourc|people|engineering manager|director/i.test(`${headline} ${currentContext} ${hit.content.slice(0, 400)}`)) continue;
+
+      const isActivelyHiring = /\b(#hiring|we're hiring|i'm hiring|hiring for|hiring software|hiring engineers|open roles)\b/i.test(hit.content);
+      const isHiringMgr = /\b(engineering manager|hiring manager|director of|head of)\b/i.test(headline);
+      const cleanLocation = locationMatch?.[1]?.trim().slice(0, 80) ?? null;
+      const cleanPosition = (headline || currentRoleMatch?.[1] || "Recruiter").slice(0, 140);
+      const cleanEvidence = [cleanPosition, cleanLocation].filter(Boolean).join(" · ").slice(0, 220);
+
+      candidates.push({
+        name,
+        position: cleanPosition,
+        email: null,
+        emailSource: null,
+        organization: profile.company,
+        domain: profile.companyDomain,
+        signalType: isActivelyHiring ? "linkedin_hiring_post" : isHiringMgr ? "hiring_manager" : "role_matched_recruiter",
+        evidence: cleanEvidence,
+        sourceUrl: url,
+        linkedinUrl: url,
+        location: cleanLocation,
+        provider: "Tavily Web Search",
+      });
+    } else if (/linkedin\.com\/posts\//i.test(url)) {
+      const combined = `${hit.title} ${hit.content}`;
+      if (!combined.toLowerCase().includes(companyLower)) continue;
+
+      // Check for new-hire announcement posts thanking a named recruiter or manager
+      const thankMatches = [...hit.content.matchAll(/\b(?:my\s+)?(recruiter|hiring manager|manager)\s+([A-Z][a-zA-Z'-]+\s+[A-Z][a-zA-Z'-]{2,})\b/gi)];
+      if (thankMatches.length > 0) {
+        for (const m of thankMatches) {
+          const role = m[1]!.toLowerCase().includes("manager") ? `Hiring Manager (${profile.company})` : `Recruiter (${profile.company})`;
+          const name = m[2]!.trim();
+          if (!isValidRealName(name)) continue;
+          candidates.push({
+            name,
+            position: role,
+            email: null,
+            emailSource: null,
+            organization: profile.company,
+            domain: profile.companyDomain,
+            signalType: "linkedin_announcement_tag",
+            evidence: hit.content.replace(/\s+/g, " ").slice(0, 220),
+            sourceUrl: url,
+            linkedinUrl: null,
+            location: null,
+            provider: "LinkedIn Announcement Signal",
+          });
+        }
+        continue;
+      }
+
+      // Check for hiring post author
+      const authorMatch = hit.content.match(/^#\s+([A-Z][a-zA-Z'-]+\s+[A-Z][a-zA-Z'-]{2,})[’']s Post/m)
+        ?? hit.title.match(/\|\s*([A-Z][a-zA-Z'-]+\s+[A-Z][a-zA-Z'-]{2,})\s*(?:\||$)/);
+      const author = authorMatch?.[1]?.trim() ?? "";
+      const isHiringPost = /\b(we're hiring|we are hiring|i'm hiring|is hiring|hiring for|open role|referral)\b/i.test(combined);
+      if (author && isValidRealName(author) && isHiringPost) {
+        candidates.push({
+          name: author,
+          position: `Hiring / Referral Contact — ${profile.title || profile.company}`,
+          email: null,
+          emailSource: null,
+          organization: profile.company,
+          domain: profile.companyDomain,
+          signalType: "linkedin_hiring_post",
+          evidence: hit.content.replace(/\s+/g, " ").slice(0, 220),
+          sourceUrl: url,
+          linkedinUrl: null,
+          location: null,
+          provider: "LinkedIn Hiring Post",
+        });
+      }
+    }
+  }
+
+  return candidates;
+}
+
+// ── AI-Assisted Extraction from Real Search Hits (Plain Ungrounded Free Gemini) ──
+
+async function refineCandidatesWithGemini(
+  hits: WebSearchHit[],
   profile: JobProfile,
   apiKey: string,
-): Promise<{ candidates: RawCandidate[]; detectedDomain: string | null; emailPatternHint: string | null }> {
-  const targetTitles = profile.targetRecruiterTitles.join(", ");
-  const prompt = [
-    `Find the specific recruiters or hiring managers MOST LIKELY IN CHARGE of hiring for this exact job opening:`,
-    `- Company: ${profile.company}${profile.companyDomain ? ` (${profile.companyDomain})` : ""}`,
-    `- Job Title: ${profile.title || "Open Role"}`,
-    `- Function / Specialty: ${profile.functionArea} (Seniority: ${profile.seniority})`,
-    profile.department ? `- Department / Team: ${profile.department}` : null,
-    profile.location ? `- Location: ${profile.location}` : null,
-    profile.teamKeywords.length ? `- Key Team Topics: ${profile.teamKeywords.join(", ")}` : null,
-    ``,
-    `Use Google Search to investigate THREE specific public signals (prioritize role-specific people over generic HR):`,
-    `1. LinkedIn profiles (site:linkedin.com/in) of current recruiters at ${profile.company} specializing in: ${targetTitles}${profile.location ? ` near ${profile.location}` : ""}.`,
-    `2. LinkedIn posts (site:linkedin.com/posts) where (a) a recruiter or hiring manager at ${profile.company} announced they are hiring for a similar role/team, OR (b) a recent hire who joined ${profile.company} in a similar role thanked/tagged the recruiter who helped them.`,
-    `3. The company's primary web domain (if unknown) and publicly known corporate email format (e.g. first.last, flast, first) if mentioned publicly.`,
-    ``,
-    `CRITICAL RULES:`,
-    `- ONLY include REAL people who actually appear in your Google Search results at ${profile.company}. NEVER invent names, placeholders, or fake emails.`,
-    `- Only include an email address if it was explicitly published in a search result; otherwise set "email": null.`,
-    `- Return ONLY a valid JSON object (no markdown fences) with this exact shape:`,
-    `{`,
-    `  "companyDomain": "example.com or null",`,
-    `  "emailPatternHint": "first.last | flast | first_last | firstlast | first | null",`,
-    `  "candidates": [`,
-    `    {`,
-    `      "name": "Full Name",`,
-    `      "position": "Exact title at company",`,
-    `      "email": "published@domain.com or null",`,
-    `      "signalType": "linkedin_hiring_post | linkedin_announcement_tag | role_matched_recruiter | hiring_manager",`,
-    `      "evidence": "Brief factual note explaining why they are likely in charge of this role",`,
-    `      "sourceUrl": "https://... URL from search results or null",`,
-    `      "linkedinUrl": "https://www.linkedin.com/in/... or null",`,
-    `      "location": "City/Region or null"`,
-    `    }`,
-    `  ]`,
-    `}`,
-  ].filter(Boolean).join("\n");
+): Promise<{ candidates: RawCandidate[]; emailPatternHint: string | null; detectedDomain: string | null }> {
+  if (!hits.length || !apiKey.trim()) return { candidates: [], emailPatternHint: null, detectedDomain: null };
 
-  const grounded = await geminiGroundedSearch(prompt, apiKey);
-  if (!grounded) return { candidates: [], detectedDomain: null, emailPatternHint: null };
+  const validUrls = new Set(hits.map(h => h.url));
+  const systemPrompt = [
+    "You extract ONLY real, currently employed recruiters or hiring managers from the provided web search results who are most likely in charge of hiring for the target job.",
+    "STRICT RULES:",
+    "1. NEVER invent a person, name, email, or URL not explicitly present in the search results.",
+    "2. EXCLUDE former employees (anyone whose current headline/role is at a different company, or whose tenure at the target company already ended).",
+    "3. INCLUDE recruiters or hiring managers explicitly thanked/named in LinkedIn new-hire announcement posts for the target company (only if their full first and last name with 2+ chars is given).",
+    "4. Note seniority/team fit in evidence (e.g., if a recruiter explicitly states they hire for Senior+ or Intern/University roles or a matching city/team).",
+    "5. Set email to null unless an email address literally appears in the search snippet.",
+    "Return ONLY valid JSON: { \"companyDomain\": string|null, \"emailPatternHint\": \"first.last\"|\"flast\"|\"first_last\"|\"firstlast\"|\"first\"|null, \"candidates\": [{ \"name\": string, \"position\": string, \"email\": string|null, \"signalType\": \"linkedin_hiring_post\"|\"linkedin_announcement_tag\"|\"role_matched_recruiter\"|\"hiring_manager\", \"evidence\": string, \"sourceUrl\": string, \"linkedinUrl\": string|null, \"location\": string|null }] }",
+  ].join("\n");
 
-  const parsed = extractJsonFromText(grounded.text);
-  if (!parsed) return { candidates: [], detectedDomain: null, emailPatternHint: null };
+  const userContent = JSON.stringify({
+    targetJob: {
+      company: profile.company,
+      companyDomain: profile.companyDomain,
+      title: profile.title,
+      department: profile.department,
+      location: profile.location,
+      seniority: profile.seniority,
+      functionArea: profile.functionArea,
+      teamKeywords: profile.teamKeywords,
+    },
+    searchResults: hits.slice(0, 10),
+  });
+
+  const rawText = await geminiJsonCompletion(systemPrompt, userContent, apiKey);
+  if (!rawText) return { candidates: [], emailPatternHint: null, detectedDomain: null };
+
+  const parsed = extractJsonFromText(rawText);
+  if (!parsed) return { candidates: [], emailPatternHint: null, detectedDomain: null };
 
   let detectedDomain: string | null = null;
   if (typeof parsed.companyDomain === "string" && parsed.companyDomain.trim()) {
     try {
       detectedDomain = normalizeCompanyHints({ companyDomain: parsed.companyDomain }).companyDomain ?? null;
-    } catch { /* Ignore invalid/job-board domain */ }
+    } catch { /* Ignore invalid domain */ }
   }
   const emailPatternHint = typeof parsed.emailPatternHint === "string" ? parsed.emailPatternHint.trim() : null;
 
-  const rawList = Array.isArray(parsed.candidates) ? parsed.candidates : [];
-  const validSignalTypes = new Set<SignalType>([
-    "linkedin_hiring_post",
-    "linkedin_announcement_tag",
-    "role_matched_recruiter",
-    "hiring_manager",
-  ]);
-  const fallbackSourceUrl = grounded.groundingChunks[0]?.uri ?? null;
-
+  const validSignals = new Set<SignalType>(["linkedin_hiring_post", "linkedin_announcement_tag", "role_matched_recruiter", "hiring_manager"]);
   const candidates: RawCandidate[] = [];
-  for (const item of rawList) {
+
+  for (const item of Array.isArray(parsed.candidates) ? parsed.candidates : []) {
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
     const name = typeof rec.name === "string" ? rec.name.trim() : "";
     const position = typeof rec.position === "string" ? rec.position.trim() : "";
     if (!isValidRealName(name) || !position) continue;
 
+    // Ground every candidate strictly to an actual search result URL
+    const sourceUrl = sanitizeHttpUrl(rec.sourceUrl);
+    if (!sourceUrl || !validUrls.has(sourceUrl)) continue;
+
+    const rawLinkedin = sanitizeHttpUrl(rec.linkedinUrl);
+    const linkedinUrl = rawLinkedin && /linkedin\.com\/in\//i.test(rawLinkedin) && validUrls.has(rawLinkedin)
+      ? rawLinkedin
+      : /linkedin\.com\/in\//i.test(sourceUrl)
+        ? sourceUrl
+        : null;
+
     const rawEmail = typeof rec.email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rec.email.trim())
       ? rec.email.trim().toLowerCase()
       : null;
-    const linkedinUrl = sanitizeHttpUrl(rec.linkedinUrl);
-    const sourceUrl = sanitizeHttpUrl(rec.sourceUrl) ?? linkedinUrl ?? fallbackSourceUrl;
-    const signalType: SignalType = typeof rec.signalType === "string" && validSignalTypes.has(rec.signalType as SignalType)
+
+    const signalType: SignalType = typeof rec.signalType === "string" && validSignals.has(rec.signalType as SignalType)
       ? (rec.signalType as SignalType)
       : "role_matched_recruiter";
 
@@ -484,21 +686,21 @@ async function searchWithGeminiGrounding(
       signalType,
       evidence: typeof rec.evidence === "string" ? rec.evidence.trim().slice(0, 220) : `Matched ${profile.company} ${profile.functionArea} search`,
       sourceUrl,
-      linkedinUrl: linkedinUrl && /linkedin\.com\/in\//i.test(linkedinUrl) ? linkedinUrl : null,
+      linkedinUrl,
       location: typeof rec.location === "string" ? rec.location.trim().slice(0, 80) : null,
-      provider: "Gemini Web Research",
+      provider: "Tavily + Gemini Analysis",
     });
   }
 
-  return { candidates, detectedDomain, emailPatternHint };
+  return { candidates, emailPatternHint, detectedDomain };
 }
 
+// Legacy helper kept exported for HTML parsing tests
 export function parseLinkedInSearchHtml(html: string, profile: JobProfile, queryKind: "profile" | "post"): RawCandidate[] {
   const $ = load(html);
-  const candidates: RawCandidate[] = [];
-
+  const hits: WebSearchHit[] = [];
   $("a.result-link, a.result__a").each((_, el) => {
-    const titleText = $(el).text().trim();
+    const title = $(el).text().trim();
     const rawHref = $(el).attr("href") ?? "";
     let href = rawHref;
     try {
@@ -506,102 +708,14 @@ export function parseLinkedInSearchHtml(html: string, profile: JobProfile, query
       const uddg = parsed.searchParams.get("uddg");
       if (uddg) href = uddg;
     } catch { /* keep rawHref */ }
-
     const url = sanitizeHttpUrl(href);
     if (!url || !/linkedin\.com\/(in|posts)\//i.test(url)) return;
     const snippet = $(el).closest("tr, .result").next().text().trim() || $(el).closest(".result").find(".result__snippet").text().trim();
-
-    if (queryKind === "profile" && /linkedin\.com\/in\//i.test(url)) {
-      // Standard LinkedIn search title: "Jane Smith - Senior Technical Recruiter - Stripe | LinkedIn"
-      const cleanTitle = titleText.replace(/\s*\|\s*LinkedIn.*$/i, "").trim();
-      const parts = cleanTitle.split(/\s+[-–—]\s+/);
-      const name = parts[0]?.trim() ?? "";
-      const position = parts.slice(1).join(" · ").trim() || "Recruiter";
-      if (!isValidRealName(name)) return;
-      if (!`${cleanTitle} ${snippet}`.toLowerCase().includes(profile.company.toLowerCase())) return;
-      if (!/recruit|talent|staffing|hiring|sourc|people|engineering manager|director/i.test(`${position} ${snippet}`)) return;
-
-      candidates.push({
-        name,
-        position: position.slice(0, 140),
-        email: null,
-        emailSource: null,
-        organization: profile.company,
-        domain: profile.companyDomain,
-        signalType: /hiring manager|engineering manager|director|head of/i.test(position) ? "hiring_manager" : "role_matched_recruiter",
-        evidence: snippet.slice(0, 200) || `LinkedIn profile matching ${profile.company}`,
-        sourceUrl: url,
-        linkedinUrl: url,
-        location: null,
-        provider: "Public Web Search",
-      });
-    } else if (queryKind === "post" && /linkedin\.com\/posts\//i.test(url)) {
-      // LinkedIn post title often starts with "Jane Smith on LinkedIn: ..." or "Jane Smith posted on LinkedIn"
-      const authorMatch = titleText.match(/^([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+){1,2})\s+(?:on LinkedIn|posted)/i);
-      const name = authorMatch?.[1]?.trim() ?? "";
-      if (!isValidRealName(name)) return;
-      const combined = `${titleText} ${snippet}`;
-      if (!combined.toLowerCase().includes(profile.company.toLowerCase())) return;
-      const isHiringPost = /\b(we're hiring|we are hiring|i'm hiring|hiring for|open role|join my team|join our team)\b/i.test(combined);
-      const isAnnouncement = /\b(thrilled|excited|happy to share|new role|joining)\b/i.test(combined) && /\b(recruiter|thank)\b/i.test(combined);
-      if (!isHiringPost && !isAnnouncement) return;
-
-      candidates.push({
-        name,
-        position: isHiringPost ? `Hiring for ${profile.title || profile.company}` : `LinkedIn Recruiting Signal (${profile.company})`,
-        email: null,
-        emailSource: null,
-        organization: profile.company,
-        domain: profile.companyDomain,
-        signalType: isHiringPost ? "linkedin_hiring_post" : "linkedin_announcement_tag",
-        evidence: snippet.slice(0, 200) || titleText.slice(0, 180),
-        sourceUrl: url,
-        linkedinUrl: null,
-        location: null,
-        provider: "Public Web Search",
-      });
-    }
+    const authorFromTitle = title.match(/^([A-Z][a-zA-Z'-]+\s+[A-Z][a-zA-Z'-]{2,})\s+(?:on LinkedIn|posted)/i)?.[1];
+    const content = queryKind === "post" && authorFromTitle ? `# ${authorFromTitle}'s Post\n${title}\n${snippet}` : `${title}\n${snippet}`;
+    hits.push({ url, title, content, queryKind });
   });
-
-  return candidates;
-}
-
-async function searchDuckDuckGoLite(query: string): Promise<string | null> {
-  try {
-    const response = await fetch("https://lite.duckduckgo.com/lite/", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-      },
-      body: new URLSearchParams({ q: query }).toString(),
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!response.ok) return null;
-    const html = await response.text();
-    // Bail cleanly if DuckDuckGo serves an anomaly/bot-check page.
-    if (/anomaly|captcha|bot check/i.test(html)) return null;
-    return html;
-  } catch {
-    return null;
-  }
-}
-
-async function searchPublicWebFallback(profile: JobProfile): Promise<RawCandidate[]> {
-  const primarySpecialty = profile.targetRecruiterTitles[0] ?? "Technical Recruiter";
-  const extraContext = profile.teamKeywords[0] ?? profile.locationTokens[0] ?? "";
-  const profileQuery = `site:linkedin.com/in "${profile.company}" "${primarySpecialty}" ${extraContext}`.trim();
-  const postQuery = `site:linkedin.com/posts "${profile.company}" ("hiring" OR "recruiter" OR "thank you") "${profile.title.split(/[-,|]/)[0]?.trim() || profile.functionArea}"`.trim();
-
-  const [profileHtml, postHtml] = await Promise.all([
-    searchDuckDuckGoLite(profileQuery),
-    searchDuckDuckGoLite(postQuery),
-  ]);
-
-  return [
-    ...(profileHtml ? parseLinkedInSearchHtml(profileHtml, profile, "profile") : []),
-    ...(postHtml ? parseLinkedInSearchHtml(postHtml, profile, "post") : []),
-  ];
+  return parseWebSearchHits(hits, profile);
 }
 
 export type FindRecruitersOptions = {
@@ -637,27 +751,31 @@ export async function findRecruiters(job: Record<string, unknown>, options: Find
     });
   }
 
-  // 2. Gemini Google Search Grounding (free tier — searches LinkedIn profiles, hiring posts, and new-hire recruiter tags)
+  // 2. Live Free Web Search (Tavily keyless or TAVILY_API_KEY + optional SERPER_API_KEY)
   let detectedDomain = profile.companyDomain;
   let emailPatternHint: string | null = null;
-  const geminiKey = (options.geminiApiKey ?? "").trim();
-  if (geminiKey) {
-    const geminiResult = await searchWithGeminiGrounding(profile, geminiKey);
-    if (!detectedDomain && geminiResult.detectedDomain) detectedDomain = geminiResult.detectedDomain;
-    emailPatternHint = geminiResult.emailPatternHint;
-    for (const c of geminiResult.candidates) {
-      if (c.email) allObservedEmails.push(c.email);
-      rawCandidates.push(c);
+  if (!options.skipPublicFallback) {
+    const hits = await runLiveWebSearches(profile);
+    const geminiKey = (options.geminiApiKey ?? "").trim();
+
+    if (hits.length > 0) {
+      if (geminiKey) {
+        const refined = await refineCandidatesWithGemini(hits, profile, geminiKey);
+        if (!detectedDomain && refined.detectedDomain) detectedDomain = refined.detectedDomain;
+        emailPatternHint = refined.emailPatternHint;
+        for (const c of refined.candidates) {
+          if (c.email) allObservedEmails.push(c.email);
+          rawCandidates.push(c);
+        }
+      }
+      // Deterministic parser acts as zero-LLM fallback or supplements Gemini if few results
+      if (rawCandidates.filter(c => c.signalType !== "company_recruiting").length < 2) {
+        rawCandidates.push(...parseWebSearchHits(hits, { ...profile, companyDomain: detectedDomain }));
+      }
     }
   }
 
-  // 3. Free public web search fallback when needed
-  if (!options.skipPublicFallback && rawCandidates.filter(c => c.signalType !== "company_recruiting").length < 3) {
-    const webCandidates = await searchPublicWebFallback({ ...profile, companyDomain: detectedDomain });
-    rawCandidates.push(...webCandidates);
-  }
-
-  // 4. Resolve corporate emails (published first; otherwise MX-checked inferred corporate pattern for real named people)
+  // 3. Resolve corporate emails (published first; otherwise MX-checked corporate email pattern)
   const effectiveDomain = detectedDomain;
   const mxOk = effectiveDomain ? await verifyDomainMx(effectiveDomain) : false;
   const pattern = effectiveDomain ? detectEmailPattern(allObservedEmails, effectiveDomain, emailPatternHint) : "first.last";
@@ -711,7 +829,7 @@ export async function findRecruiters(job: Record<string, unknown>, options: Find
     throw new PipelineError(
       "NO_RECRUITER",
       effectiveDomain
-        ? `No role-specific recruiter contacts could be verified for ${profile.company}. Try adding the company's website domain in Company details and retry.`
+        ? `No role-specific recruiter contacts were found for ${profile.company} (${effectiveDomain}). If keyless web search hit its rate limit, add a free TAVILY_API_KEY (1,000 free/mo at tavily.com) or SERPER_API_KEY in .env and retry.`
         : `Could not find a verified company domain or role-specific recruiter for ${profile.company}. Add the hiring company's website (e.g. company.com) in Company details and retry.`,
     );
   }

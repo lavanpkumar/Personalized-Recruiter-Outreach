@@ -125,6 +125,42 @@ export type GroundedSearchResult = {
   webSearchQueries: string[];
 };
 
+export async function geminiJsonCompletion(
+  systemPrompt: string,
+  userContent: string,
+  apiKey: string,
+): Promise<string | null> {
+  const key = apiKey.trim();
+  if (!key) return null;
+  const model = geminiModel();
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": key,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: "user", parts: [{ text: userContent }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.2,
+          maxOutputTokens: 4096,
+        },
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    if (!response.ok) return null;
+    const payload = await response.json() as GeminiResponse;
+    const text = (payload.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? "").join("").trim();
+    return text || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function geminiGroundedSearch(prompt: string, apiKey: string): Promise<GroundedSearchResult | null> {
   const key = apiKey.trim();
   if (!key) return null;
