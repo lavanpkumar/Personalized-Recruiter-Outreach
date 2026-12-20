@@ -286,7 +286,8 @@ export async function extractJob(raw: string, hints: CompanyHints = {}): Promise
         if (typeof candidate !== "string") continue;
         try { companyDomain = normalizeCompanyHints({ companyDomain: candidate }).companyDomain; break; } catch { /* Ignore social/job-board links; name search remains possible. */ }
       }
-      const company = (typeof org === "string" ? org : typeof org?.name === "string" ? org.name : "").trim().slice(0, 200);
+      const rawCompanyName = (typeof org === "string" ? org : typeof org?.name === "string" ? org.name : "").trim().slice(0, 200);
+      const company = rawCompanyName.replace(/^\d{1,5}\s*[-–—]?\s+(?=[A-Za-z])/, "").trim();
       // Do not mistake a job board's domain for the hiring company.
       if (!companyDomain && !nonEmployerHost.test(url.hostname)) {
         try { companyDomain = normalizeCompanyHints({ companyDomain: url.hostname }).companyDomain; } catch { /* No safe employer domain. */ }

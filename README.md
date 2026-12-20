@@ -13,8 +13,8 @@ Provide a job posting URL and plain-text resume, watch every step execute in rea
   2. **Scrape job details** — SSRF-safe HTML/JSON-LD extraction of job title, company, domain, department/team, location, seniority (`intern`, `new_grad`, `senior`, `manager`, etc.), function area (`engineering`, `ml_ai`, `product`, `design`, `sales_gtm`, etc.), and any direct contacts listed on the posting.
   3. **Find role-specific recruiters (100% free, no Hunter.io required)** — combines:
      - Direct recruiter / hiring-manager contacts published on the job posting itself
-     - **Google Gemini Google Search Grounding (free tier)** targeting role/team/location-matched LinkedIn profiles, `"we're hiring"` posts, and **LinkedIn new-hire announcement posts** where candidates thanked/tagged the recruiter who helped them
-     - Public web search fallback (DuckDuckGo Lite)
+     - **Free Tavily keyless web search** (zero setup out of the box, with optional free `TAVILY_API_KEY` or `SERPER_API_KEY` in `.env` for higher quotas) targeting role/team/location-matched LinkedIn profiles, `"#Hiring"` posts, and **LinkedIn new-hire announcement posts** where candidates thanked/tagged the recruiter who helped them
+     - **Google Gemini (free tier, ungrounded JSON analysis)** + deterministic fallback parser that filters out former employees and strictly grounds every returned LinkedIn/source URL to real search hits
      - Company email pattern detection + DNS MX verification, ranked by deterministic job-relevance scoring with transparent match reasons and clickable LinkedIn/source links
   4. **Generate outreach with Google Gemini (free tier)** — produces a grounded job summary, evidence-based resume match (with gaps, no fabricated qualifications), subject line, and plain-text email addressed strictly to the selected recruiter.
   5. **Prepare Gmail draft** — mandatory human review/edit screen before finalizing. If Gmail OAuth is connected, creates a real Gmail Draft; otherwise works out of the box with a 1-click **Open in Gmail Compose** link and clipboard copy button.
