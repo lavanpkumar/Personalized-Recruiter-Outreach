@@ -1,18 +1,16 @@
-import { ReplitConnectors } from "@replit/connectors-sdk";
+import { OAuth2Client } from "google-auth-library";
 import { PipelineError } from "./pipeline-error";
 
-const connectors = new ReplitConnectors();
-let status: { ready: boolean; expires: number } | undefined;
+export function gmailEnvConfigured(): boolean {
+  return Boolean(
+    process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() &&
+    process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() &&
+    process.env.GMAIL_REFRESH_TOKEN?.trim(),
+  );
+}
 
 export async function gmailConnected(): Promise<boolean> {
-  if (status && status.expires > Date.now()) return status.ready;
-  let ready = false;
-  try {
-    const response = await connectors.proxy("google-mail", "/gmail/v1/users/me/profile", { method: "GET", signal: AbortSignal.timeout(10000) });
-    ready = response.ok;
-  } catch { /* Report disconnected rather than exposing connector details. */ }
-  status = { ready, expires: Date.now() + 60000 };
-  return ready;
+  return gmailEnvConfigured();
 }
 
 export function draftMessage(runId: string, email: Record<string, unknown>): string {
@@ -38,13 +36,24 @@ export function draftMessage(runId: string, email: Record<string, unknown>): str
   return Buffer.from(raw, "utf8").toString("base64url");
 }
 
-export async function createGmailDraft(runId: string, email: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const raw = draftMessage(runId, email);
+export function gmailComposeUrl(email: { to: string; subject: string; body: string }): string {
+  const url = new URL("https://mail.google.com/mail/");
+  url.searchParams.set("view", "cm");
+  url.searchParams.set("fs", "1");
+  url.searchParams.set("to", email.to);
+  url.searchParams.set("su", email.subject);
+  url.searchParams.set("body", email.body);
+  return url.toString();
+}
+
+export async function postGmailDraft(accessToken: string, raw: string, providerLabel: string, note: string, email: Record<string, unknown>): Promise<Record<string, unknown>> {
   // Draft creation is non-idempotent. Never retry this POST automatically.
   try {
-    const response = await connectors.proxy("google-mail", "/gmail/v1/users/me/drafts", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: { raw } }), signal: AbortSignal.timeout(30000),
+    const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/drafts", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ message: { raw } }),
+      signal: AbortSignal.timeout(30000),
     });
     if (!response.ok) {
       throw new PipelineError(`GMAIL_HTTP_${response.status}`, response.status === 401 || response.status === 403
@@ -53,9 +62,42 @@ export async function createGmailDraft(runId: string, email: Record<string, unkn
     }
     const draft = await response.json() as { id?: string; message?: { id?: string } };
     if (!draft.id) throw new Error("Missing draft id");
-    return { ...email, simulated: false, provider: "Gmail", draftCreated: true, draftId: draft.id, gmailUrl: "https://mail.google.com/mail/u/0/#drafts", note: "Saved to the workspace-connected Gmail account. No email was sent." };
+    return { ...email, simulated: false, provider: providerLabel, draftCreated: true, draftId: draft.id, gmailUrl: "https://mail.google.com/mail/u/0/#drafts", note };
   } catch (error) {
     if (error instanceof PipelineError) throw error;
     throw new PipelineError("GMAIL_DRAFT_UNCERTAIN", "Gmail's response was interrupted. A draft may already exist. Check the connected mailbox's Drafts before starting another run. No email was sent.");
   }
+}
+
+export async function createGmailDraft(runId: string, email: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const raw = draftMessage(runId, email);
+  if (!gmailEnvConfigured()) {
+    const to = String(email.to);
+    const subject = String(email.subject);
+    const body = String(email.body);
+    return {
+      ...email,
+      simulated: false,
+      provider: "Manual Gmail Compose (no OAuth required)",
+      draftCreated: false,
+      readyToCopy: true,
+      gmailComposeUrl: gmailComposeUrl({ to, subject, body }),
+      note: "Gmail OAuth is not connected. Your reviewed email is ready to copy or open directly in Gmail Compose. Nothing was sent.",
+    };
+  }
+  const client = new OAuth2Client(
+    process.env.GOOGLE_OAUTH_CLIENT_ID,
+    process.env.GOOGLE_OAUTH_CLIENT_SECRET,
+    process.env.GOOGLE_OAUTH_REDIRECT_URI || undefined,
+  );
+  client.setCredentials({ refresh_token: process.env.GMAIL_REFRESH_TOKEN });
+  let accessToken: string;
+  try {
+    const tokenRes = await client.getAccessToken();
+    if (!tokenRes.token) throw new Error("Missing access token");
+    accessToken = tokenRes.token;
+  } catch {
+    throw new PipelineError("GMAIL_AUTH_FAILED", "Workspace Gmail OAuth token could not be refreshed. Check GMAIL_REFRESH_TOKEN and Google OAuth credentials. No email was sent.");
+  }
+  return postGmailDraft(accessToken, raw, "Gmail", "Saved to the connected Gmail account. No email was sent.", email);
 }

@@ -11,7 +11,7 @@ import { PipelineError } from "./pipeline-error";
 import { logger } from "./logger";
 import { requireLiveIdentity, type ServiceAccess } from "./access";
 
-export const stepNames = ["Ingest link & resume", "Scrape job details", "Find recruiter with Hunter", "Match & generate email with LLM", "Create Gmail draft"];
+export const stepNames = ["Ingest link & resume", "Scrape job details", "Find role-specific recruiters", "Generate outreach with Gemini", "Prepare Gmail draft"];
 let active = 0;
 const draftLocks = new Set<string>();
 
@@ -108,7 +108,7 @@ export async function createRun(raw: RunInput, ownerId: string, retryOf?: string
   if (active >= 3) throw new PipelineError("BUSY", "Three runs are already executing. Wait for one to finish.");
   active++;
   try {
-    // Persisted quotas bound use of the shared Hunter credential, even if cookies are reset.
+    // Persisted quotas bound live API usage, even if cookies are reset.
     const dayStart = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const [sessionCount] = await db.select({ total: count() }).from(outreachRuns).where(and(eq(outreachRuns.ownerId, ownerId), gte(outreachRuns.createdAt, dayStart)));
     const [deletedSessionCount] = await db.select({ total: count() }).from(deletedRunUsage).where(and(eq(deletedRunUsage.ownerId, ownerId), gte(deletedRunUsage.createdAt, dayStart)));
@@ -221,9 +221,10 @@ export async function confirmDraft(id: string, ownerId: string, approval: DraftA
         step.output = await performStep(5, { jobUrl: run.jobUrl, resumeText: "", mode: "live" }, run, access);
         step.status = "completed";
         step.durationMs = Date.now() - Date.parse(step.startedAt!);
-        await emit(run, "step_completed", 5, "Gmail draft saved. No email was sent.", { durationMs: step.durationMs });
+        const saved = step.output?.draftCreated === true;
+        await emit(run, "step_completed", 5, saved ? "Gmail draft saved. No email was sent." : "Reviewed outreach finalized and ready to copy or open in Gmail Compose. No email was sent.", { durationMs: step.durationMs });
         run.status = "completed";
-        await emit(run, "run_completed", 0, "Live run finished. Review the saved draft in the connected Gmail account. No email was sent.", { durationMs: Date.now() - Date.parse(run.createdAt) });
+        await emit(run, "run_completed", 0, saved ? "Live run finished. Review the saved draft in the connected Gmail account. No email was sent." : "Live run finished. Copy your reviewed email or open Gmail Compose to send manually. No email was sent.", { durationMs: Date.now() - Date.parse(run.createdAt) });
       } catch (error) {
         // Preserve successful output if persistence failed after Gmail accepted it.
         if (step.output?.draftCreated === true) step.status = "running";
@@ -246,7 +247,7 @@ async function execute(run: Run, input: RunInput, access?: ServiceAccess, fromSt
       if (input.mode === "live" && step.step === 5) {
         run.status = "waiting";
         step.output = { approvalRequired: true, to: run.selectedRecruiter!.email, subject: run.steps[3]!.output!.subject, body: run.steps[3]!.output!.body };
-        await emit(run, "draft_confirmation_required", 5, "Review the recipient and generated email, then confirm to save a draft in the connected Gmail account. Nothing has been sent.");
+        await emit(run, "draft_confirmation_required", 5, "Review the recipient and generated email, then confirm to finalize your draft. Nothing has been sent.");
         return;
       }
       step.status = "running";
@@ -266,7 +267,7 @@ async function execute(run: Run, input: RunInput, access?: ServiceAccess, fromSt
       await emit(run, "step_completed", step.step, `${step.name} completed${input.mode === "demo" ? " (simulated)" : ""}.`, { durationMs: step.durationMs });
       if (step.step === 3) {
         run.status = "waiting";
-        await emit(run, "recruiter_selection_required", 3, `${input.mode === "demo" ? "Choose a fictional demo contact" : "Choose a returned Hunter contact"} before email generation. No email has been generated or sent.`);
+        await emit(run, "recruiter_selection_required", 3, `${input.mode === "demo" ? "Choose a fictional demo contact" : "Choose a matched recruiter contact"} before Gemini generates outreach. No email has been generated or sent.`);
         return;
       }
     }

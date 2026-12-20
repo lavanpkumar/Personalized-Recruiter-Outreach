@@ -17,12 +17,12 @@ test("owner privilege requires the configured email to be verified; first sign-u
 });
 
 test("encrypted provider credentials cannot be moved between accounts or providers", () => {
-  const sealed = seal("alice", "hunter", { apiKey: "fake-test-key" });
+  const sealed = seal("alice", "gemini", { apiKey: "fake-test-key" });
   assert.ok(!sealed.includes("fake-test-key"));
-  assert.equal(unseal("alice", "hunter", sealed).apiKey, "fake-test-key");
-  assert.throws(() => unseal("bob", "hunter", sealed), PipelineError);
-  assert.throws(() => unseal("alice", "anthropic", sealed), PipelineError);
-  assert.notEqual(sealed, seal("alice", "hunter", { apiKey: "fake-test-key" }));
+  assert.equal(unseal("alice", "gemini", sealed).apiKey, "fake-test-key");
+  assert.throws(() => unseal("bob", "gemini", sealed), PipelineError);
+  assert.throws(() => unseal("alice", "gmail", sealed), PipelineError);
+  assert.notEqual(sealed, seal("alice", "gemini", { apiKey: "fake-test-key" }));
 });
 
 test("anonymous live requests and public users without personal keys never invoke workspace providers", async () => {
@@ -35,8 +35,6 @@ test("anonymous live requests and public users without personal keys never invok
     for (const step of [1, 2, 3, 4, 5]) {
       await assert.rejects(performStep(step, input, run), (e: unknown) => e instanceof PipelineError && e.code === "LIVE_AUTH_REQUIRED");
     }
-    await assert.rejects(performStep(3, input, run, { userId: "nonexistent-access-test-user", isOwner: false }),
-      (e: unknown) => e instanceof PipelineError && e.code === "PERSONAL_CONNECTION_REQUIRED");
     await assert.rejects(performStep(4, input, run, { userId: "nonexistent-access-test-user", isOwner: false }),
       (e: unknown) => e instanceof PipelineError && e.code === "PERSONAL_CONNECTION_REQUIRED");
     assert.equal(networkCalls, 0);

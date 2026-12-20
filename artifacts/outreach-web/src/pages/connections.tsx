@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'wouter';
-import { ArrowLeft, Check, CircleSlash, Lock, Mail, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Check, CircleSlash, ExternalLink, Lock, Mail, RefreshCw, Sparkles } from 'lucide-react';
 import {
   getGetConnectionsQueryKey,
   getGetProvidersQueryKey,
@@ -12,8 +12,6 @@ import {
 } from '@workspace/api-client-react';
 import { errMsg } from '@/lib/run-utils';
 import { useToast } from '@/hooks/use-toast';
-
-type KeyProvider = 'hunter' | 'anthropic';
 
 function StatusPill({ on, label }: { on: boolean; label?: string }) {
   return (
@@ -39,19 +37,7 @@ function useRefreshConnections() {
     ]);
 }
 
-function KeyCard({
-  provider,
-  index,
-  title,
-  blurb,
-  connected,
-}: {
-  provider: KeyProvider;
-  index: string;
-  title: string;
-  blurb: string;
-  connected: boolean;
-}) {
+function GeminiKeyCard({ connected }: { connected: boolean }) {
   const [key, setKey] = useState('');
   const [error, setError] = useState<string | null>(null);
   const save = useSaveConnection();
@@ -68,10 +54,10 @@ function KeyCard({
       return;
     }
     try {
-      await save.mutateAsync({ provider, data: { apiKey } });
+      await save.mutateAsync({ provider: 'gemini', data: { apiKey } });
       setKey('');
       await refresh();
-      toast({ title: `${title} key saved`, description: 'Stored for your account only.' });
+      toast({ title: 'Google Gemini key saved', description: 'Stored encrypted for your workspace.' });
     } catch (err) {
       setKey('');
       setError(errMsg(err));
@@ -81,23 +67,28 @@ function KeyCard({
   async function onDisconnect() {
     setError(null);
     try {
-      await disconnect.mutateAsync({ provider });
+      await disconnect.mutateAsync({ provider: 'gemini' });
       await refresh();
-      toast({ title: `${title} disconnected` });
+      toast({ title: 'Google Gemini key removed' });
     } catch (err) {
       setError(errMsg(err));
     }
   }
 
   return (
-    <section className="rise rounded-xl border border-card-border bg-card p-5 sm:p-6" data-testid={`card-${provider}`}>
+    <section className="rise rounded-xl border border-card-border bg-card p-5 sm:p-6" data-testid="card-gemini">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <span className="font-mono text-[11px] text-muted-foreground">{index}</span>
-          <h2 className="font-serif text-xl font-semibold">{title}</h2>
-          <p className="mt-1 max-w-md text-sm text-muted-foreground">{blurb}</p>
+          <span className="font-mono text-[11px] text-muted-foreground">02</span>
+          <h2 className="font-serif text-xl font-semibold">Google Gemini (Free Tier)</h2>
+          <p className="mt-1 max-w-md text-sm text-muted-foreground">
+            Powers job summaries, resume-to-role matching, email generation, and Google Search grounded recruiter research. Get a free API key from{' '}
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-accent underline">
+              Google AI Studio <ExternalLink className="h-3 w-3" />
+            </a>.
+          </p>
         </div>
-        <span data-testid={`status-${provider}`}>
+        <span data-testid="status-gemini">
           <StatusPill on={connected} />
         </span>
       </div>
@@ -108,15 +99,15 @@ function KeyCard({
           spellCheck={false}
           value={key}
           onChange={(e) => setKey(e.target.value)}
-          placeholder={connected ? 'Paste a new key to replace the saved one' : 'Paste your API key'}
+          placeholder={connected ? 'Paste a new Gemini key to replace the saved one' : 'Paste your Google Gemini API key'}
           className="h-10 flex-1 rounded-md border border-input bg-background px-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring/40"
-          data-testid={`input-${provider}-key`}
+          data-testid="input-gemini-key"
         />
         <button
           type="submit"
           disabled={save.isPending || !key.trim()}
           className="h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover-elevate disabled:opacity-50"
-          data-testid={`button-save-${provider}`}
+          data-testid="button-save-gemini"
         >
           {save.isPending ? 'Saving' : connected ? 'Replace key' : 'Save key'}
         </button>
@@ -126,17 +117,17 @@ function KeyCard({
             onClick={onDisconnect}
             disabled={disconnect.isPending}
             className="h-10 rounded-md border border-border px-4 text-sm text-destructive hover-elevate disabled:opacity-50"
-            data-testid={`button-disconnect-${provider}`}
+            data-testid="button-disconnect-gemini"
           >
             {disconnect.isPending ? 'Removing' : 'Disconnect'}
           </button>
         )}
       </form>
       <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Lock className="h-3 w-3" /> Saved keys are never shown again.
+        <Lock className="h-3 w-3" /> Saved keys are AES-256-GCM encrypted and never shown again. You can also set <code className="font-mono">GEMINI_API_KEY</code> in <code className="font-mono">.env</code>.
       </p>
       {error && (
-        <p className="mt-2 text-sm text-destructive" data-testid={`error-${provider}`}>
+        <p className="mt-2 text-sm text-destructive" data-testid="error-gemini">
           {error}
         </p>
       )}
@@ -182,16 +173,18 @@ function GmailCard({
       <div className="flex items-start justify-between gap-4">
         <div>
           <span className="font-mono text-[11px] text-muted-foreground">03</span>
-          <h2 className="font-serif text-xl font-semibold">Gmail drafts</h2>
+          <h2 className="font-serif text-xl font-semibold">Gmail Drafts (Optional)</h2>
           <p className="mt-1 max-w-md text-sm text-muted-foreground">
-            Glasshouse only creates drafts in your mailbox. Nothing is sent without you opening Gmail and pressing send.
+            Glasshouse only creates drafts — nothing is ever sent automatically. Even without Google OAuth configured, Live mode still works completely and opens your reviewed email in Gmail Compose or copies it to your clipboard.
           </p>
         </div>
         <span data-testid="status-gmail">
-          {oauthReady || connected ? (
-            <StatusPill on={connected} />
+          {connected ? (
+            <StatusPill on={true} label="Connected" />
+          ) : oauthReady ? (
+            <StatusPill on={false} label="Optional" />
           ) : (
-            <StatusPill on={false} label="Unavailable" />
+            <StatusPill on={false} label="Compose mode" />
           )}
         </span>
       </div>
@@ -202,7 +195,7 @@ function GmailCard({
       )}
       {!oauthReady && !connected ? (
         <div className="mt-5 rounded-md border border-dashed border-border bg-muted/50 p-4 text-sm text-muted-foreground" data-testid="text-gmail-unavailable">
-          Public Gmail connections are unavailable in this release. You can use Demo mode without connecting Gmail. Your account will never use the owner's mailbox.
+          Google OAuth is not configured in <code className="font-mono">.env</code>. You can still run Live mode — Step 5 gives you a 1-click <strong>Open in Gmail Compose</strong> link and copy button.
         </div>
       ) : (
         <div className="mt-5 flex flex-wrap gap-2">
@@ -266,16 +259,17 @@ function GmailResultBanner() {
 
 export default function Connections() {
   const { data, isLoading, isError, error, refetch } = useGetConnections();
+  const isManagedOwner = Boolean(data?.isOwner && data?.authEnabled);
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-14">
-      <Link href="/user-portal" className="mb-8 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground" data-testid="link-back">
+      <Link href={data?.authEnabled ? '/user-portal' : '/'} className="mb-8 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground" data-testid="link-back">
         <ArrowLeft className="h-4 w-4" /> Back to workbench
       </Link>
       <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-accent">Connections</p>
       <h1 className="mt-2 font-serif text-4xl font-semibold tracking-tight">Your connections.</h1>
       <p className="mt-3 max-w-xl text-muted-foreground">
-        Live mode is owner-only in this release. Other visitors can use Demo without adding keys or connecting Gmail. The owner's services are never shared.
+        Recruiter discovery is built-in and free. Add a free Google Gemini API key to unlock Live mode — Gmail OAuth is completely optional.
       </p>
       <div className="mt-10">
         <GmailResultBanner />
@@ -293,28 +287,41 @@ export default function Connections() {
               <RefreshCw className="h-3.5 w-3.5" /> Retry
             </button>
           </div>
-        ) : data.isOwner ? (
+        ) : isManagedOwner ? (
           <section className="rise rounded-xl border border-card-border bg-card p-6" data-testid="card-owner">
             <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-accent">Workspace owner</p>
-            <h2 className="mt-1 font-serif text-2xl font-semibold">Workspace credentials are in use.</h2>
+            <h2 className="mt-1 font-serif text-2xl font-semibold">Server environment credentials are in use.</h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              As the owner, your live runs use the workspace's own Hunter, Claude, and Gmail credentials. They are reserved to you and never shared with other accounts, so there is nothing to configure here.
+              Your live runs use the server's configured Google Gemini key and optional Gmail OAuth settings. They are reserved to you and never shared with other accounts.
             </p>
             <div className="mt-5 flex flex-wrap gap-2">
-              <StatusPill on={data.hunter} label={`Hunter ${data.hunter ? 'ready' : 'missing'}`} />
-              <StatusPill on={data.llm} label={`Claude ${data.llm ? 'ready' : 'missing'}`} />
-              <StatusPill on={data.gmail} label={`Gmail ${data.gmail ? 'ready' : 'missing'}`} />
+              <StatusPill on={data.recruiterSearch} label="Recruiter Finder free" />
+              <StatusPill on={data.llm} label={`Gemini ${data.llm ? 'ready' : 'missing'}`} />
+              <StatusPill on={data.gmail} label={`Gmail ${data.gmail ? 'ready' : 'compose mode'}`} />
             </div>
           </section>
         ) : (
           <div className="space-y-4">
             <div className="rounded-lg border border-border bg-sidebar px-4 py-3 text-sm" data-testid="status-can-live">
               {data.canLive
-                ? 'All three services are connected. Live runs are available.'
-                : 'Live runs need all three of your own services. Workspace credentials are never used for personal accounts.'}
+                ? 'Google Gemini is connected and free Recruiter Finder is ready. Live runs are enabled.'
+                : 'Add a free Google Gemini API key below (or set GEMINI_API_KEY in .env) to enable Live runs.'}
             </div>
-            <KeyCard provider="hunter" index="01" title="Hunter" blurb="Finds recruiter contacts for the job posting, using your Hunter.io quota." connected={data.hunter} />
-            <KeyCard provider="anthropic" index="02" title="Claude" blurb="Writes the outreach drafts with your own Anthropic API key." connected={data.llm} />
+            <section className="rise rounded-xl border border-card-border bg-card p-5 sm:p-6" data-testid="card-recruiter-finder">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <span className="font-mono text-[11px] text-muted-foreground">01</span>
+                  <h2 className="font-serif text-xl font-semibold flex items-center gap-2">
+                    Role-Specific Recruiter Finder <Sparkles className="h-4 w-4 text-accent" />
+                  </h2>
+                  <p className="mt-1 max-w-md text-sm text-muted-foreground">
+                    100% free, no Hunter.io key required. Combines direct job-page contact parsing, LinkedIn hiring &amp; new-hire recruiter post signals via Google Search grounding, public web fallback, and MX-checked corporate email patterns.
+                  </p>
+                </div>
+                <StatusPill on={true} label="Built-in · Free" />
+              </div>
+            </section>
+            <GeminiKeyCard connected={data.llm} />
             <GmailCard connected={data.gmail} oauthReady={!!data.gmailOAuthReady} email={data.gmailEmail} />
           </div>
         )}

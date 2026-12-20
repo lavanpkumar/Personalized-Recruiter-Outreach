@@ -3,25 +3,26 @@
  * Do not edit manually.
  * Api
  * API specification
- * OpenAPI spec version: 0.1.0
+ * OpenAPI spec version: 0.2.0
  */
 import * as zod from 'zod';
 
 
 export const GetConnectionsResponse = zod.object({
-  "hunter": zod.boolean(),
+  "recruiterSearch": zod.boolean(),
   "llm": zod.boolean(),
   "gmail": zod.boolean(),
   "signedIn": zod.boolean().optional(),
   "isOwner": zod.boolean().optional(),
   "canLive": zod.boolean().optional(),
+  "authEnabled": zod.boolean().optional(),
   "gmailOAuthReady": zod.boolean().optional(),
   "gmailEmail": zod.string().nullish()
 })
 
 
 export const SaveConnectionParams = zod.object({
-  "provider": zod.enum(['hunter', 'anthropic', 'gmail'])
+  "provider": zod.enum(['gemini', 'gmail'])
 })
 
 export const saveConnectionBodyApiKeyMin = 10;
@@ -37,7 +38,7 @@ export const SaveConnectionResponse = zod.void()
 
 
 export const DisconnectServiceParams = zod.object({
-  "provider": zod.enum(['hunter', 'anthropic', 'gmail'])
+  "provider": zod.enum(['gemini', 'gmail'])
 })
 
 export const DisconnectServiceResponse = zod.void()
@@ -72,8 +73,14 @@ export const DeleteRunsResponse = zod.void()
 export const listRunsResponseRecruiterContactsItemConfidenceMin = 0;
 export const listRunsResponseRecruiterContactsItemConfidenceMax = 100;
 
+export const listRunsResponseRecruiterContactsItemRelevanceScoreMin = 0;
+export const listRunsResponseRecruiterContactsItemRelevanceScoreMax = 100;
+
 export const listRunsResponseSelectedRecruiterConfidenceMin = 0;
 export const listRunsResponseSelectedRecruiterConfidenceMax = 100;
+
+export const listRunsResponseSelectedRecruiterRelevanceScoreMin = 0;
+export const listRunsResponseSelectedRecruiterRelevanceScoreMax = 100;
 
 
 
@@ -95,7 +102,13 @@ export const ListRunsResponseItem = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(listRunsResponseRecruiterContactsItemRelevanceScoreMin).max(listRunsResponseRecruiterContactsItemRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 })).optional(),
   "selectedRecruiter": zod.object({
   "id": zod.string(),
@@ -107,7 +120,13 @@ export const ListRunsResponseItem = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(listRunsResponseSelectedRecruiterRelevanceScoreMin).max(listRunsResponseSelectedRecruiterRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 }).optional(),
   "steps": zod.array(zod.object({
   "step": zod.number().int(),
@@ -158,8 +177,14 @@ export const CreateRunBody = zod.object({
 export const createRunResponseRecruiterContactsItemConfidenceMin = 0;
 export const createRunResponseRecruiterContactsItemConfidenceMax = 100;
 
+export const createRunResponseRecruiterContactsItemRelevanceScoreMin = 0;
+export const createRunResponseRecruiterContactsItemRelevanceScoreMax = 100;
+
 export const createRunResponseSelectedRecruiterConfidenceMin = 0;
 export const createRunResponseSelectedRecruiterConfidenceMax = 100;
+
+export const createRunResponseSelectedRecruiterRelevanceScoreMin = 0;
+export const createRunResponseSelectedRecruiterRelevanceScoreMax = 100;
 
 
 
@@ -181,7 +206,13 @@ export const CreateRunResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(createRunResponseRecruiterContactsItemRelevanceScoreMin).max(createRunResponseRecruiterContactsItemRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 })).optional(),
   "selectedRecruiter": zod.object({
   "id": zod.string(),
@@ -193,7 +224,13 @@ export const CreateRunResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(createRunResponseSelectedRecruiterRelevanceScoreMin).max(createRunResponseSelectedRecruiterRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 }).optional(),
   "steps": zod.array(zod.object({
   "step": zod.number().int(),
@@ -238,8 +275,14 @@ export const GetRunParams = zod.object({
 export const getRunResponseRecruiterContactsItemConfidenceMin = 0;
 export const getRunResponseRecruiterContactsItemConfidenceMax = 100;
 
+export const getRunResponseRecruiterContactsItemRelevanceScoreMin = 0;
+export const getRunResponseRecruiterContactsItemRelevanceScoreMax = 100;
+
 export const getRunResponseSelectedRecruiterConfidenceMin = 0;
 export const getRunResponseSelectedRecruiterConfidenceMax = 100;
+
+export const getRunResponseSelectedRecruiterRelevanceScoreMin = 0;
+export const getRunResponseSelectedRecruiterRelevanceScoreMax = 100;
 
 
 
@@ -261,7 +304,13 @@ export const GetRunResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(getRunResponseRecruiterContactsItemRelevanceScoreMin).max(getRunResponseRecruiterContactsItemRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 })).optional(),
   "selectedRecruiter": zod.object({
   "id": zod.string(),
@@ -273,7 +322,13 @@ export const GetRunResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(getRunResponseSelectedRecruiterRelevanceScoreMin).max(getRunResponseSelectedRecruiterRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 }).optional(),
   "steps": zod.array(zod.object({
   "step": zod.number().int(),
@@ -315,8 +370,14 @@ export const RetryRunBody = zod.object({
 export const retryRunResponseRecruiterContactsItemConfidenceMin = 0;
 export const retryRunResponseRecruiterContactsItemConfidenceMax = 100;
 
+export const retryRunResponseRecruiterContactsItemRelevanceScoreMin = 0;
+export const retryRunResponseRecruiterContactsItemRelevanceScoreMax = 100;
+
 export const retryRunResponseSelectedRecruiterConfidenceMin = 0;
 export const retryRunResponseSelectedRecruiterConfidenceMax = 100;
+
+export const retryRunResponseSelectedRecruiterRelevanceScoreMin = 0;
+export const retryRunResponseSelectedRecruiterRelevanceScoreMax = 100;
 
 
 
@@ -338,7 +399,13 @@ export const RetryRunResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(retryRunResponseRecruiterContactsItemRelevanceScoreMin).max(retryRunResponseRecruiterContactsItemRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 })).optional(),
   "selectedRecruiter": zod.object({
   "id": zod.string(),
@@ -350,7 +417,13 @@ export const RetryRunResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(retryRunResponseSelectedRecruiterRelevanceScoreMin).max(retryRunResponseSelectedRecruiterRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 }).optional(),
   "steps": zod.array(zod.object({
   "step": zod.number().int(),
@@ -375,7 +448,7 @@ export const RetryRunResponse = zod.object({
 
 
 /**
- * Requires the owning session and X-CSRF-Token. Selects only a persisted returned contact, atomically claims generation, and resumes at Claude. Never sends mail.
+ * Requires the owning session and X-CSRF-Token. Selects only a persisted returned contact, atomically claims generation, and resumes at Google Gemini. Never sends mail.
  */
 export const SelectRunRecruiterParams = zod.object({
   "id": zod.coerce.string().uuid()
@@ -396,8 +469,14 @@ export const SelectRunRecruiterBody = zod.object({
 export const selectRunRecruiterResponseRecruiterContactsItemConfidenceMin = 0;
 export const selectRunRecruiterResponseRecruiterContactsItemConfidenceMax = 100;
 
+export const selectRunRecruiterResponseRecruiterContactsItemRelevanceScoreMin = 0;
+export const selectRunRecruiterResponseRecruiterContactsItemRelevanceScoreMax = 100;
+
 export const selectRunRecruiterResponseSelectedRecruiterConfidenceMin = 0;
 export const selectRunRecruiterResponseSelectedRecruiterConfidenceMax = 100;
+
+export const selectRunRecruiterResponseSelectedRecruiterRelevanceScoreMin = 0;
+export const selectRunRecruiterResponseSelectedRecruiterRelevanceScoreMax = 100;
 
 
 
@@ -419,7 +498,13 @@ export const SelectRunRecruiterResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(selectRunRecruiterResponseRecruiterContactsItemRelevanceScoreMin).max(selectRunRecruiterResponseRecruiterContactsItemRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 })).optional(),
   "selectedRecruiter": zod.object({
   "id": zod.string(),
@@ -431,7 +516,13 @@ export const SelectRunRecruiterResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(selectRunRecruiterResponseSelectedRecruiterRelevanceScoreMin).max(selectRunRecruiterResponseSelectedRecruiterRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 }).optional(),
   "steps": zod.array(zod.object({
   "step": zod.number().int(),
@@ -456,7 +547,7 @@ export const SelectRunRecruiterResponse = zod.object({
 
 
 /**
- * Validates and persists the exact reviewed recipient, subject and body before resuming step 5. Creates a draft only, never sends.
+ * Validates and persists the exact reviewed recipient, subject and body before resuming step 5. Creates a draft or ready-to-copy compose link only, never sends.
  */
 export const ConfirmRunDraftParams = zod.object({
   "id": zod.coerce.string().uuid()
@@ -484,8 +575,14 @@ export const ConfirmRunDraftBody = zod.object({
 export const confirmRunDraftResponseRecruiterContactsItemConfidenceMin = 0;
 export const confirmRunDraftResponseRecruiterContactsItemConfidenceMax = 100;
 
+export const confirmRunDraftResponseRecruiterContactsItemRelevanceScoreMin = 0;
+export const confirmRunDraftResponseRecruiterContactsItemRelevanceScoreMax = 100;
+
 export const confirmRunDraftResponseSelectedRecruiterConfidenceMin = 0;
 export const confirmRunDraftResponseSelectedRecruiterConfidenceMax = 100;
+
+export const confirmRunDraftResponseSelectedRecruiterRelevanceScoreMin = 0;
+export const confirmRunDraftResponseSelectedRecruiterRelevanceScoreMax = 100;
 
 
 
@@ -507,7 +604,13 @@ export const ConfirmRunDraftResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(confirmRunDraftResponseRecruiterContactsItemRelevanceScoreMin).max(confirmRunDraftResponseRecruiterContactsItemRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 })).optional(),
   "selectedRecruiter": zod.object({
   "id": zod.string(),
@@ -519,7 +622,13 @@ export const ConfirmRunDraftResponse = zod.object({
   "domain": zod.string().nullable(),
   "organization": zod.string().nullable(),
   "provider": zod.string(),
-  "simulated": zod.boolean()
+  "simulated": zod.boolean(),
+  "relevanceScore": zod.number().min(confirmRunDraftResponseSelectedRecruiterRelevanceScoreMin).max(confirmRunDraftResponseSelectedRecruiterRelevanceScoreMax).nullish(),
+  "matchReason": zod.string().nullish(),
+  "signalType": zod.string().nullish(),
+  "sourceUrl": zod.string().nullish(),
+  "linkedinUrl": zod.string().nullish(),
+  "emailSource": zod.string().nullish()
 }).optional(),
   "steps": zod.array(zod.object({
   "step": zod.number().int(),
@@ -563,12 +672,13 @@ export const StreamRunEventsResponse = zod.unknown()
 
 
 export const GetProvidersResponse = zod.object({
-  "hunter": zod.boolean(),
+  "recruiterSearch": zod.boolean(),
   "llm": zod.boolean(),
   "gmail": zod.boolean(),
   "signedIn": zod.boolean().optional(),
   "isOwner": zod.boolean().optional(),
   "canLive": zod.boolean().optional(),
+  "authEnabled": zod.boolean().optional(),
   "gmailOAuthReady": zod.boolean().optional(),
   "gmailEmail": zod.string().nullish()
 })

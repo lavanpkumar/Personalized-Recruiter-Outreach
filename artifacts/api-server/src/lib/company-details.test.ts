@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { extractJob, normalizeCompanyHints } from "./public-page";
 import { PipelineError } from "./pipeline-error";
-import { findRecruiters } from "./hunter";
+import { findRecruiters } from "./recruiter-finder";
 
 test("manual company hints accept a name or employer URL and reject boards, credentials and private hosts", () => {
   assert.deepEqual(normalizeCompanyHints({ companyName: " Acme, Inc. ", companyDomain: "https://www.example.com/careers" }),
@@ -60,22 +60,18 @@ test("extraction resolves referenced organizations, excludes job boards and hono
   } finally { https.get = original; }
 });
 
-test("Hunter searches the user-provided company name when no employer domain is available", async () => {
-  const original = globalThis.fetch;
-  let calls = 0;
-  try {
-    globalThis.fetch = async input => {
-      calls++;
-      const url = new URL(String(input));
-      assert.equal(url.origin, "https://api.hunter.io");
-      assert.equal(url.searchParams.get("company"), "Acme");
-      assert.equal(url.searchParams.has("domain"), false);
-      return new Response(JSON.stringify({ data: { emails: [{ value: "talent@example.com", position: "Recruiter" }] } }));
-    };
-    const contacts = await findRecruiters({ company: "Acme", companyDomain: null }, "synthetic-unit-key");
-    assert.equal(contacts[0]?.email, "talent@example.com");
-    await assert.rejects(findRecruiters({ company: " ", companyDomain: "" }, "synthetic-unit-key"),
-      (e: unknown) => e instanceof PipelineError && e.code === "COMPANY_UNKNOWN");
-    assert.equal(calls, 1);
-  } finally { globalThis.fetch = original; }
+test("recruiter finder searches by company name when no employer domain is available and resolves direct contacts", async () => {
+  const contacts = await findRecruiters({
+    title: "Platform Engineer",
+    company: "Acme",
+    companyDomain: null,
+    directContacts: [{ name: "Samira Khan", email: "samira.khan@acme.com", role: "Technical Recruiter", linkedinUrl: null }],
+    observedEmails: ["samira.khan@acme.com"],
+  }, { skipPublicFallback: true });
+  assert.equal(contacts[0]?.email, "samira.khan@acme.com");
+  assert.equal(contacts[0]?.signalType, "job_posting_direct");
+  await assert.rejects(
+    findRecruiters({ company: " ", companyDomain: "" }, { skipPublicFallback: true }),
+    (e: unknown) => e instanceof PipelineError && e.code === "COMPANY_UNKNOWN",
+  );
 });

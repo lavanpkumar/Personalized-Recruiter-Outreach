@@ -1,16 +1,19 @@
 {
-  "name": "workspace",
-  "version": "0.0.0",
+  "name": "personalized-recruiter-outreach",
+  "version": "1.0.0",
   "license": "MIT",
+  "private": true,
   "scripts": {
     "preinstall": "sh -c 'rm -f package-lock.json yarn.lock; case \"$npm_config_user_agent\" in pnpm/*) ;; *) echo \"Use pnpm instead\" >&2; exit 1 ;; esac'",
+    "dev": "node scripts/dev.mjs",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
+    "start": "pnpm --filter @workspace/api-server run start",
+    "codegen": "pnpm --filter @workspace/api-spec run codegen",
+    "db:push": "pnpm --filter @workspace/db run push",
+    "test": "pnpm --filter @workspace/api-server run test",
+    "test:browser": "pnpm --filter @workspace/outreach-web run test:browser",
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
-  },
-  "private": true,
-  "dependencies": {
-    "@replit/connectors-sdk": "^0.7.0"
   },
   "devDependencies": {
     "prettier": "^3.9.10",

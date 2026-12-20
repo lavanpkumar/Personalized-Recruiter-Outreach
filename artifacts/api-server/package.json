@@ -1,24 +1,22 @@
 {
   "name": "@workspace/api-server",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test:deletion": "node tests/deletion.mjs",
-    "test": "tsx --test src/lib/pipeline.test.ts src/lib/access.test.ts src/lib/personal-gmail.test.ts src/lib/company-details.test.ts",
+    "test": "tsx --test src/lib/pipeline.test.ts src/lib/access.test.ts src/lib/personal-gmail.test.ts src/lib/company-details.test.ts src/lib/recruiter-finder.test.ts",
     "test:draft-approval": "tsx --test src/lib/draft-approval.test.ts",
     "test:recruiter-selection": "tsx --test src/lib/recruiter-selection.test.ts",
     "test:recruiter-selection:http": "node tests/recruiter-selection.mjs",
-    "dev": "export NODE_ENV=development && pnpm run build && pnpm run start",
+    "dev": "NODE_ENV=development tsx watch src/index.ts",
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.8.0",
     "@clerk/express": "^2.1.88",
     "@clerk/shared": "^4.44.1",
-    "@replit/connectors-sdk": "^0.7.0",
     "@workspace/api-zod": "workspace:*",
     "@workspace/db": "workspace:*",
     "cheerio": "^1.2.0",

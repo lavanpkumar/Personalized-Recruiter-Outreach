@@ -5,7 +5,7 @@ import { PipelineError } from "../lib/pipeline-error";
 import { requireSession } from "../lib/session";
 import { streamEvents } from "../lib/event-stream";
 import { createHash } from "node:crypto";
-import { resolveAccess } from "../lib/access";
+import { clerkConfigured, resolveAccess } from "../lib/access";
 import connectionsRouter, { providerStatus } from "./connections";
 
 const router: IRouter = Router();
@@ -17,7 +17,7 @@ router.use("/runs", requireSession);
 router.use("/runs", async (req, res, next) => {
   const access = await resolveAccess(req);
   res.locals.access = access;
-  if (access) res.locals.ownerId = `account:${createHash("sha256").update(access.userId).digest("hex")}`;
+  if (access && clerkConfigured()) res.locals.ownerId = `account:${createHash("sha256").update(access.userId).digest("hex")}`;
   next();
 });
 router.delete("/runs{/:id}", async (req, res): Promise<void> => {
@@ -40,7 +40,7 @@ router.post("/runs", async (req, res): Promise<void> => {
   try {
     if (parsed.data.mode === "live") {
       const status = await providerStatus(res.locals.access);
-      if (!status.canLive) { res.status(status.signedIn ? 403 : 401).json({ error: status.signedIn ? "Connect your own services in Connections before starting a live run. The owner's accounts and credits are reserved to the owner." : "Sign in to use Live mode. Anonymous visitors cannot use the owner's services.", code: "LIVE_ACCESS_DENIED" }); return; }
+      if (!status.canLive) { res.status(status.signedIn ? 403 : 401).json({ error: status.signedIn ? "Add a free Google Gemini API key in Connections (or GEMINI_API_KEY in .env) before starting a live run." : "Sign in to use Live mode. Anonymous visitors cannot use the owner's services.", code: "LIVE_ACCESS_DENIED" }); return; }
     }
     res.status(201).json(CreateRunResponse.parse(await createRun(parsed.data, res.locals.ownerId, undefined, res.locals.access)));
   }
@@ -60,7 +60,7 @@ router.post("/runs/:id/retry", async (req, res): Promise<void> => {
   try {
     const previous = await getRun(params.data.id, res.locals.ownerId);
     if (previous?.mode === "live" && !(await providerStatus(res.locals.access)).canLive) {
-      res.status(res.locals.access ? 403 : 401).json({ error: "Sign in and connect your own services before retrying a live run.", code: "LIVE_ACCESS_DENIED" }); return;
+      res.status(res.locals.access ? 403 : 401).json({ error: "Add a Google Gemini API key before retrying a live run.", code: "LIVE_ACCESS_DENIED" }); return;
     }
     res.status(201).json(RetryRunResponse.parse(await retryRun(params.data.id, res.locals.ownerId, res.locals.access, hints.data)));
   }

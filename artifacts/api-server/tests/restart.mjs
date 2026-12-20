@@ -15,7 +15,7 @@ if (process.argv[2] === "prepare") {
   const snapshot = {
     id, jobUrl: "https://example.com/restart-test", mode: "demo", status: "running",
     createdAt: now, updatedAt: now, retryOf: null,
-    steps: ["Ingest link & resume", "Scrape job details", "Find recruiter with Hunter", "Match & generate email with LLM", "Create Gmail draft"].map((name, i) => ({ name, step: i + 1, status: i === 0 ? "running" : "waiting", ...(i === 0 ? { startedAt: now } : {}) })),
+    steps: ["Ingest link & resume", "Scrape job details", "Find role-specific recruiters", "Generate outreach with Gemini", "Prepare Gmail draft"].map((name, i) => ({ name, step: i + 1, status: i === 0 ? "running" : "waiting", ...(i === 0 ? { startedAt: now } : {}) })),
     events: [{ runId: id, eventId: 1, step: 0, type: "run_started", timestamp: now, message: "Interrupted-run recovery test fixture." }],
   };
   try {

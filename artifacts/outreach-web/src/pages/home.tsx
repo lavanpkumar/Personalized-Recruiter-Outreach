@@ -46,12 +46,18 @@ export default function Home() {
             <span className={`h-1.5 w-1.5 rounded-full ${health.isError ? 'bg-destructive' : health.data ? 'bg-[hsl(158_40%_36%)]' : 'bg-muted-foreground/40'}`} />
             api {health.isError ? 'down' : health.data?.status ?? '…'}
           </span>
-          {(['hunter', 'llm', 'gmail'] as const).map((k) => (
-            <span key={k} className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5" title={providers.data?.[k] ? k === 'gmail' ? 'Workspace Gmail connection available' : 'Provider configured' : 'Not connected or unavailable'}>
-              <span className={`h-1.5 w-1.5 rounded-full ${providers.data?.[k] ? 'bg-[hsl(158_40%_36%)]' : 'border border-muted-foreground/60'}`} />
-              {k === 'llm' ? 'claude' : k} {providers.data ? (providers.data[k] ? 'on' : 'off') : '…'}
-            </span>
-          ))}
+          <span className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5" title="Built-in free job-specific recruiter finder">
+            <span className={`h-1.5 w-1.5 rounded-full ${providers.data?.recruiterSearch ? 'bg-[hsl(158_40%_36%)]' : 'border border-muted-foreground/60'}`} />
+            search {providers.data ? (providers.data.recruiterSearch ? 'free' : 'off') : '…'}
+          </span>
+          <span className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5" title={providers.data?.llm ? 'Google Gemini API configured' : 'Add a free GEMINI_API_KEY in .env or Connections'}>
+            <span className={`h-1.5 w-1.5 rounded-full ${providers.data?.llm ? 'bg-[hsl(158_40%_36%)]' : 'border border-muted-foreground/60'}`} />
+            gemini {providers.data ? (providers.data.llm ? 'on' : 'off') : '…'}
+          </span>
+          <span className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5" title={providers.data?.gmail ? 'Gmail OAuth connected for direct drafts' : 'Optional — without Gmail OAuth you can still copy or open Gmail Compose'}>
+            <span className={`h-1.5 w-1.5 rounded-full ${providers.data?.gmail ? 'bg-[hsl(158_40%_36%)]' : 'border border-muted-foreground/60'}`} />
+            gmail {providers.data ? (providers.data.gmail ? 'on' : 'compose') : '…'}
+          </span>
         </div>
         <div className="px-3 pb-2">
           <button onClick={() => setComposing(true)} data-testid="button-new-run"
@@ -110,7 +116,7 @@ export default function Home() {
                 <NewRunForm providers={providers.data} onCreated={(id) => { setComposing(false); select(id); }} />
               </div>
               <ol className="hidden lg:block space-y-4 border-l border-border pl-5 pt-16 text-sm">
-                {['Ingest link & resume', 'Scrape job details', 'Find recruiter with Hunter', 'Match & generate email with LLM', 'Create Gmail draft'].map((t, i) => (
+                {['Ingest link & resume', 'Scrape job details', 'Find role-specific recruiters', 'Generate outreach with Gemini', 'Prepare Gmail draft'].map((t, i) => (
                   <li key={t} className="relative"><span className="absolute -left-[25px] top-1 h-2 w-2 rounded-full bg-border" /><span className="font-mono text-[10px] text-muted-foreground">0{i + 1}</span><div>{t}</div></li>
                 ))}
                 {composing && runId && <li><button onClick={() => setComposing(false)} className="text-xs underline text-muted-foreground" data-testid="button-cancel-new">Back to selected run</button></li>}

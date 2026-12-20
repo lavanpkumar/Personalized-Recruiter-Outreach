@@ -3,16 +3,17 @@
  * Do not edit manually.
  * Api
  * API specification
- * OpenAPI spec version: 0.1.0
+ * OpenAPI spec version: 0.2.0
  */
 
 export interface Providers {
-  hunter: boolean;
+  recruiterSearch: boolean;
   llm: boolean;
   gmail: boolean;
   signedIn?: boolean;
   isOwner?: boolean;
   canLive?: boolean;
+  authEnabled?: boolean;
   gmailOAuthReady?: boolean;
   /** @nullable */
   gmailEmail?: string | null;

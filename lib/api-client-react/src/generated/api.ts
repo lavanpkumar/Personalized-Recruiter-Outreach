@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Api
  * API specification
- * OpenAPI spec version: 0.1.0
+ * OpenAPI spec version: 0.2.0
  */
 import {
   useMutation,
@@ -160,7 +160,7 @@ export function useGetConnections<TData = Awaited<ReturnType<typeof getConnectio
 
 
 
-export const getSaveConnectionUrl = (provider: 'hunter' | 'anthropic' | 'gmail',) => {
+export const getSaveConnectionUrl = (provider: 'gemini' | 'gmail',) => {
 
 
 
@@ -168,7 +168,7 @@ export const getSaveConnectionUrl = (provider: 'hunter' | 'anthropic' | 'gmail',
   return `/api/connections/${provider}`
 }
 
-export const saveConnection = async (provider: 'hunter' | 'anthropic' | 'gmail',
+export const saveConnection = async (provider: 'gemini' | 'gmail',
     serviceKeyInput: ServiceKeyInput, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
@@ -230,7 +230,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SaveConnectionMutationResult = NonNullable<Awaited<ReturnType<typeof saveConnection>>>
     export type SaveConnectionMutationBody = BodyType<ServiceKeyInput>
     export type SaveConnectionMutationError = ErrorType<unknown>
-    export type SaveConnectionMutationVariables = {provider: 'hunter' | 'anthropic' | 'gmail';data: BodyType<ServiceKeyInput>}
+    export type SaveConnectionMutationVariables = {provider: 'gemini' | 'gmail';data: BodyType<ServiceKeyInput>}
 
     export const useSaveConnection = <TError = ErrorType<unknown>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveConnection>>, TError,SaveConnectionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
@@ -243,7 +243,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getSaveConnectionMutationOptions(options), queryClient);
     }
 
-export const getDisconnectServiceUrl = (provider: 'hunter' | 'anthropic' | 'gmail',) => {
+export const getDisconnectServiceUrl = (provider: 'gemini' | 'gmail',) => {
 
 
 
@@ -251,7 +251,7 @@ export const getDisconnectServiceUrl = (provider: 'hunter' | 'anthropic' | 'gmai
   return `/api/connections/${provider}`
 }
 
-export const disconnectService = async (provider: 'hunter' | 'anthropic' | 'gmail', options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+export const disconnectService = async (provider: 'gemini' | 'gmail', options?: Parameters<typeof customFetch>[1]): Promise<void> => {
 
   return customFetch<void>(getDisconnectServiceUrl(provider),
   {
@@ -298,7 +298,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DisconnectServiceMutationResult = NonNullable<Awaited<ReturnType<typeof disconnectService>>>
 
     export type DisconnectServiceMutationError = ErrorType<unknown>
-    export type DisconnectServiceMutationVariables = {provider: 'hunter' | 'anthropic' | 'gmail'}
+    export type DisconnectServiceMutationVariables = {provider: 'gemini' | 'gmail'}
 
     export const useDisconnectService = <TError = ErrorType<unknown>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disconnectService>>, TError,DisconnectServiceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
@@ -1078,7 +1078,7 @@ export const getSelectRunRecruiterUrl = (id: string,) => {
 }
 
 /**
- * Requires the owning session and X-CSRF-Token. Selects only a persisted returned contact, atomically claims generation, and resumes at Claude. Never sends mail.
+ * Requires the owning session and X-CSRF-Token. Selects only a persisted returned contact, atomically claims generation, and resumes at Google Gemini. Never sends mail.
  */
 export const selectRunRecruiter = async (id: string,
     recruiterSelection: RecruiterSelection, options?: Parameters<typeof customFetch>[1]): Promise<Run> => {
@@ -1164,7 +1164,7 @@ export const getConfirmRunDraftUrl = (id: string,) => {
 }
 
 /**
- * Validates and persists the exact reviewed recipient, subject and body before resuming step 5. Creates a draft only, never sends.
+ * Validates and persists the exact reviewed recipient, subject and body before resuming step 5. Creates a draft or ready-to-copy compose link only, never sends.
  */
 export const confirmRunDraft = async (id: string,
     draftApproval: DraftApproval, options?: Parameters<typeof customFetch>[1]): Promise<Run> => {
