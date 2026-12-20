@@ -119,6 +119,41 @@ test("Gemini generateEmail uses safe header auth, structured JSON, and safe erro
       assert.deepEqual(tried, ["gemini-2.5-flash", "gemini-helium"]);
       assert.equal(recovered.model, "gemini-helium");
       assert.equal(recovered.subject, "Summer Intern — AI Builder");
+
+      // Transient HTTP 503 overload on gemini-helium retries once, then falls back to gemini-4-hydrogen
+      process.env.GEMINI_MODEL = "gemini-helium";
+      const tried503: string[] = [];
+      globalThis.fetch = async (input) => {
+        const m = String(input).match(/\/models\/([^:]+):generateContent/);
+        const modelName = m?.[1] ? decodeURIComponent(m[1]) : "";
+        tried503.push(modelName);
+        if (modelName === "gemini-helium") {
+          return new Response('{"error":{"code":503,"message":"overloaded"}}', { status: 503 });
+        }
+        return new Response(JSON.stringify({
+          candidates: [{
+            finishReason: "STOP",
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  summary: "AI Builder internship",
+                  matchSummary: "Strong background",
+                  subject: "AI Builder Intern — Follow-up",
+                  body: "Hi Christina,\n\nReaching out about the AI Builder internship.",
+                }),
+              }],
+            },
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      };
+      const recovered503 = await generateEmail(
+        "Synthetic resume with more than forty characters of AI experience.",
+        { title: "Summer Intern - AI Builder", company: "Salesforce" },
+        { name: "Christina", email: "cfromson@salesforce.com" },
+        "test-gemini-key",
+      );
+      assert.deepEqual(tried503, ["gemini-helium", "gemini-helium", "gemini-4-hydrogen"]);
+      assert.equal(recovered503.model, "gemini-4-hydrogen");
     } finally {
       if (prevModel === undefined) delete process.env.GEMINI_MODEL;
       else process.env.GEMINI_MODEL = prevModel;
