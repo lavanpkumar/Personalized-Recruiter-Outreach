@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   cleanCompanyForSearch,
+  clearRecruiterSearchCache,
   analyzeJobProfile,
   detectEmailPattern,
   formatCorporateEmail,
@@ -335,11 +336,36 @@ test("findRecruiters uses Tavily keyless search + ungrounded Gemini JSON refinem
     assert.equal(contacts[1]!.name, "Jordan Lee");
     assert.ok((contacts[0]!.relevanceScore ?? 0) > (contacts[1]!.relevanceScore ?? 0));
 
+    // Second run for the same job/company reuses cached search hits without calling Tavily again
+    await findRecruiters({
+      title: "Software Engineering Intern",
+      company: "Acme",
+      companyDomain: "acme.com",
+      location: "San Francisco, CA",
+      description: "Summer software engineering internship in San Francisco.",
+      directContacts: [],
+      observedEmails: [],
+    }, { geminiApiKey: "test-gemini-key" });
+    assert.equal(tavilyCalls, 2, "Cached search hits should avoid repeat Tavily calls");
+
+    // Rate-limited Tavily keyless returns explicit SEARCH_RATE_LIMIT instead of blaming company domain
+    clearRecruiterSearchCache();
+    globalThis.fetch = async () => new Response('{"detail":"rate limit exceeded"}', { status: 429 });
+    await assert.rejects(
+      findRecruiters({
+        title: "Software Engineering Intern",
+        company: "Salesforce",
+        location: "New York, NY",
+      }),
+      (e: unknown) => e instanceof PipelineError && e.code === "SEARCH_RATE_LIMIT" && /TAVILY_API_KEY/i.test(e.message),
+    );
+
     await assert.rejects(
       findRecruiters({ company: " ", companyDomain: "" }, { skipPublicFallback: true }),
       (e: unknown) => e instanceof PipelineError && e.code === "COMPANY_UNKNOWN",
     );
   } finally {
+    clearRecruiterSearchCache();
     globalThis.fetch = originalFetch;
     if (originalTavilyKey !== undefined) process.env.TAVILY_API_KEY = originalTavilyKey;
     if (originalSerperKey !== undefined) process.env.SERPER_API_KEY = originalSerperKey;
